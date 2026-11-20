@@ -1,0 +1,25 @@
+{
+  "note": "Демо-разметка принадлежности. Правила по классу OSM — ПРЕДПОЛОЖЕНИЕ, не юридический факт. Тег highway не доказывает владельца. Подтверждённые данные вносятся как overrides со ссылкой на документ.",
+  "statuses": {
+    "verified": "Подтверждено документом",
+    "document": "Есть публичный документ (извещение, реестр), требует сверки",
+    "assumed": "Предположение по данным OSM",
+    "unknown": "Неизвестно"
+  },
+  "organizations": [
+    {"id": "city", "name": "Петропавловск-Камчатский ГО (МКУ «Служба автомобильных дорог» — заказчик)", "short": "Город · магистрали", "type": "municipal", "color": "#e8590c"},
+    {"id": "city_local", "name": "Петропавловск-Камчатский ГО — местные и внутриквартальные проезды", "short": "Город · местные", "type": "municipal", "color": "#f2b134"},
+    {"id": "region", "name": "Камчатский край (региональные дороги)", "short": "Край", "type": "regional", "color": "#7b4bd6"},
+    {"id": "federal", "name": "Российская Федерация (федеральные дороги)", "short": "Федеральные", "type": "federal", "color": "#d6336c"},
+    {"id": "housing", "name": "Управляющие компании / собственники МКД", "short": "УК / дворы", "type": "housing", "color": "#2f9e44"},
+    {"id": "private", "name": "Частные и ведомственные территории", "short": "Частные / ведомств.", "type": "private", "color": "#1c7ed6"},
+    {"id": "unknown", "name": "Не определено", "short": "Не определено", "type": "unknown", "color": "#868e96"}
+  ],
+  "rules": [
+    {"when": {"bus": true}, "owner": "city", "executor": "Подрядчик по лоту «магистральные дороги» (не определён)", "basis": "Извещение 0138300000426000902 (05.11.2026) — не контракт", "status": "assumed"},
+    {"when": {"highway": ["primary", "primary_link", "secondary", "secondary_link"]}, "owner": "city", "executor": "Подрядчик по лоту «магистральные дороги» (не определён)", "basis": "Извещение 0138300000426000902 (05.11.2026) — не контракт", "status": "assumed"},
+    {"when": {"highway": ["tertiary", "tertiary_link", "unclassified", "residential", "living_street", "road"]}, "owner": "city_local", "executor": "Не определён (часть районов — лот 0138300000426000917)", "basis": "Предположение по классу OSM", "status": "assumed"},
+    {"when": {"highway": ["service"]}, "owner": "housing", "executor": "УК / собственник", "basis": "Предположение по классу OSM (service = проезд/двор)", "status": "assumed"},
+    {"when": {}, "owner": "unknown", "executor": "—", "basis": "Нет данных", "status": "unknown"}
+  ]
+}
