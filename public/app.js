@@ -12,6 +12,9 @@ const [network, own, overrides] = await Promise.all(['/api/network', '/api/owner
   .map(u => fetch(u).then(r => r.json())));
 const orgs = new Map(own.organizations.map(o => [o.id, o]));
 const contractors = new Map(own.contractors.map(c => [c.id, c]));
+const lotByStreet = new Map();
+for (const l of own.lots) for (const st of l.streets) lotByStreet.set(st, l);
+const lotOf = edge => (['service', 'track'].includes(edge.highway) ? null : lotByStreet.get(edge.name)) || null;
 const assignByStreet = new Map();
 for (const a of own.streetAssignments) for (const st of a.streets) assignByStreet.set(st, a);
 let mode = 'owner', hideService = false, selected = null;
@@ -50,8 +53,8 @@ for (const edge of network.edges) {
 }
 map.fitBounds(bounds, {padding: [20, 20]});
 
-function keyOf(edge) { const o = ownerOf(edge); return mode === 'owner' ? o.owner : mode === 'contractor' ? (o.contractor || 'none') : o.status; }
-function colorOf(key) { return mode === 'owner' ? orgs.get(key)?.color : mode === 'contractor' ? contractors.get(key)?.color : STATUS_COLORS[key]; }
+function keyOf(edge) { const o = ownerOf(edge); return mode === 'owner' ? o.owner : mode === 'contractor' ? (o.contractor || 'none') : mode === 'lot' ? (lotOf(edge)?.id || 'none') : o.status; }
+function colorOf(key) { return mode === 'owner' ? orgs.get(key)?.color : mode === 'contractor' ? contractors.get(key)?.color : mode === 'lot' ? (key === 'none' ? '#868e96' : own.lots.find(l => l.id === key).color) : STATUS_COLORS[key]; }
 
 function redraw() {
   const counts = new Map();
@@ -65,10 +68,10 @@ function redraw() {
     if (!map.hasLayer(line)) line.addTo(map);
     if (isSel) line.bringToFront();
   }
-  const keys = mode === 'owner' ? own.organizations.map(o => o.id) : mode === 'contractor' ? own.contractors.map(c => c.id) : Object.keys(own.statuses);
+  const keys = mode === 'owner' ? own.organizations.map(o => o.id) : mode === 'contractor' ? own.contractors.map(c => c.id) : mode === 'lot' ? [...own.lots.filter(l => l.streets.length).map(l => l.id), 'none'] : Object.keys(own.statuses);
   document.getElementById('legend').innerHTML = keys.map(k => {
     const c = counts.get(k) || {n: 0, km: 0};
-    const label = mode === 'owner' ? orgs.get(k).short : mode === 'contractor' ? contractors.get(k).name : own.statuses[k];
+    const label = mode === 'owner' ? orgs.get(k).short : mode === 'contractor' ? contractors.get(k).name : mode === 'lot' ? (k === 'none' ? 'Не охвачено лотами (улицы лотов 917 и 903 неизвестны)' : own.lots.find(l => l.id === k).short) : own.statuses[k];
     return `<li data-key="${k}" class="${hidden.has(k) ? 'off' : ''}"><i style="background:${colorOf(k)}"></i>
       <span>${label}</span><b>${c.km < 10 ? c.km.toFixed(1) : c.km.toFixed(0)} км</b></li>`;
   }).join('');
@@ -108,6 +111,7 @@ function select(way) {
       <dt>Владелец</dt><dd><i class="dot" style="background:${orgs.get(o.owner).color}"></i>${esc(orgs.get(o.owner).name)}</dd>
       <dt>Исполнитель</dt><dd>${esc(o.executor)}${o.work ? '<br><small>' + esc(o.work) + '</small>' : ''}${o.executorBasis ? '<br><small>' + esc(o.executorBasis) + '</small>' : ''}</dd>
       <dt>Основание</dt><dd>${esc(o.basis)}</dd>
+      ${lotOf(edge) ? `<dt>Закупка</dt><dd><b>Лот ${lotOf(edge).id}</b>: ${esc(lotOf(edge).name)}<br><small>НМЦК ${(lotOf(edge).nmck / 1e6).toFixed(1)} млн ₽ · итоги ${lotOf(edge).results} · срок до ${lotOf(edge).term_until} · подрядчик не определён<br>${esc(lotOf(edge).source)}</small></dd>` : ''}
       <dt>Статус</dt><dd><span class="badge" style="background:${STATUS_COLORS[o.status]}">${esc(own.statuses[o.status])}</span>
         ${o.source === 'override' ? ' · ручная правка' : ' · правило'}</dd>
     </dl>
