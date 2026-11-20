@@ -17,7 +17,7 @@ for (const l of own.lots) for (const st of l.streets) lotByStreet.set(st, l);
 const lotOf = edge => (['service', 'track'].includes(edge.highway) ? null : lotByStreet.get(edge.name)) || null;
 const assignByStreet = new Map();
 for (const a of own.streetAssignments) for (const st of a.streets) assignByStreet.set(st, a);
-let mode = 'owner', hideService = false, selected = null;
+let mode = 'owner', hideService = true, selected = null;
 const hidden = new Set(); // ключи легенды, скрытые фильтром
 
 // Принадлежность участка: ручная правка по OSM way > первое подходящее правило.
@@ -53,8 +53,24 @@ for (const edge of network.edges) {
 }
 map.fitBounds(bounds, {padding: [20, 20]});
 
-function keyOf(edge) { const o = ownerOf(edge); return mode === 'owner' ? o.owner : mode === 'contractor' ? (o.contractor || 'none') : mode === 'lot' ? (lotOf(edge)?.id || 'none') : o.status; }
-function colorOf(key) { return mode === 'owner' ? orgs.get(key)?.color : mode === 'contractor' ? contractors.get(key)?.color : mode === 'lot' ? (key === 'none' ? '#868e96' : own.lots.find(l => l.id === key).color) : STATUS_COLORS[key]; }
+const isYard = edge => ['service', 'track'].includes(edge.highway);
+// Синтетические категории вместо одного серого «нет данных»: видно, где именно пробел.
+const SYN = {
+  tender: {color: '#ffd43b', label: 'Идут торги (лот 902), победителя нет'},
+  open: {color: '#343a40', label: 'Дорога города: подрядчик не определён'},
+  yard: {color: '#adb5bd', label: 'Дворы и проезды (УК / собственники)'},
+  nolot: {color: '#343a40', label: 'Вне лотов 902 (улицы лотов 917 и 903 неизвестны)'}};
+function keyOf(edge) {
+  const o = ownerOf(edge);
+  if (mode === 'owner') return o.owner;
+  if (mode === 'contractor') { const c = o.contractor || 'none'; return c !== 'none' ? c : isYard(edge) ? 'yard' : lotOf(edge) ? 'tender' : 'open'; }
+  if (mode === 'lot') return lotOf(edge)?.id || (isYard(edge) ? 'yard' : 'nolot');
+  return o.status;
+}
+function colorOf(key) {
+  if (SYN[key]) return SYN[key].color;
+  return mode === 'owner' ? orgs.get(key)?.color : mode === 'contractor' ? contractors.get(key)?.color : mode === 'lot' ? own.lots.find(l => l.id === key).color : STATUS_COLORS[key];
+}
 
 function redraw() {
   const counts = new Map();
@@ -68,10 +84,10 @@ function redraw() {
     if (!map.hasLayer(line)) line.addTo(map);
     if (isSel) line.bringToFront();
   }
-  const keys = mode === 'owner' ? own.organizations.map(o => o.id) : mode === 'contractor' ? own.contractors.map(c => c.id) : mode === 'lot' ? [...own.lots.filter(l => l.streets.length).map(l => l.id), 'none'] : Object.keys(own.statuses);
+  const keys = mode === 'owner' ? own.organizations.map(o => o.id) : mode === 'contractor' ? [...own.contractors.filter(c => c.id !== 'none').map(c => c.id), 'tender', 'open', 'yard'] : mode === 'lot' ? [...own.lots.filter(l => l.streets.length).map(l => l.id), 'nolot', 'yard'] : Object.keys(own.statuses);
   document.getElementById('legend').innerHTML = keys.map(k => {
     const c = counts.get(k) || {n: 0, km: 0};
-    const label = mode === 'owner' ? orgs.get(k).short : mode === 'contractor' ? contractors.get(k).name : mode === 'lot' ? (k === 'none' ? 'Не охвачено лотами (улицы лотов 917 и 903 неизвестны)' : own.lots.find(l => l.id === k).short) : own.statuses[k];
+    const label = SYN[k] ? SYN[k].label : mode === 'owner' ? orgs.get(k).short : mode === 'contractor' ? contractors.get(k).name : mode === 'lot' ? own.lots.find(l => l.id === k).short : own.statuses[k];
     return `<li data-key="${k}" class="${hidden.has(k) ? 'off' : ''}"><i style="background:${colorOf(k)}"></i>
       <span>${label}</span><b>${c.km < 10 ? c.km.toFixed(1) : c.km.toFixed(0)} км</b></li>`;
   }).join('');
