@@ -11,17 +11,24 @@ const WEIGHT = {primary: 4, primary_link: 3, secondary: 3.4, secondary_link: 2.6
 const [network, own, overrides] = await Promise.all(['/api/network', '/api/ownership', '/api/overrides']
   .map(u => fetch(u).then(r => r.json())));
 const orgs = new Map(own.organizations.map(o => [o.id, o]));
+const contractors = new Map(own.contractors.map(c => [c.id, c]));
+const assignByStreet = new Map();
+for (const a of own.streetAssignments) for (const st of a.streets) assignByStreet.set(st, a);
 let mode = 'owner', hideService = false, selected = null;
 const hidden = new Set(); // ключи легенды, скрытые фильтром
 
 // Принадлежность участка: ручная правка по OSM way > первое подходящее правило.
 function ownerOf(edge) {
-  if (overrides[edge.way]) return {...overrides[edge.way], source: 'override'};
+  if (overrides[edge.way]) return {contractor: 'none', ...overrides[edge.way], source: 'override'};
   for (const rule of own.rules) {
     const w = rule.when;
     if (w.bus && !edge.bus) continue;
     if (w.highway && !w.highway.includes(edge.highway)) continue;
-    return {...rule, source: 'rule'};
+    const a = assignByStreet.get(edge.name);
+    if (a && !['service', 'track'].includes(edge.highway))
+      return {...rule, source: 'rule', contractor: a.contractor, work: a.work,
+        executor: contractors.get(a.contractor).name, executorBasis: a.basis, executorStatus: a.status};
+    return {...rule, source: 'rule', contractor: 'none'};
   }
 }
 
@@ -37,14 +44,14 @@ const bounds = L.latLngBounds();
 for (const edge of network.edges) {
   const line = L.polyline(edge.g, {weight: WEIGHT[edge.highway] || 1.5, opacity: .95, bubblingMouseEvents: false});
   line.on('click', () => select(edge.way));
-  line.bindTooltip(() => (edge.name || 'Без названия') + ' · ' + orgs.get(ownerOf(edge).owner).short, {sticky: true});
+  line.bindTooltip(() => (edge.name || 'Без названия') + ' · ' + orgs.get(ownerOf(edge).owner).short + (ownerOf(edge).contractor && ownerOf(edge).contractor !== 'none' ? ' · ' + contractors.get(ownerOf(edge).contractor).name : ''), {sticky: true});
   lines.set(edge.id, {edge, line});
   if (['primary', 'secondary', 'tertiary'].includes(edge.highway)) bounds.extend(line.getBounds());
 }
 map.fitBounds(bounds, {padding: [20, 20]});
 
-function keyOf(edge) { const o = ownerOf(edge); return mode === 'owner' ? o.owner : o.status; }
-function colorOf(key) { return mode === 'owner' ? orgs.get(key)?.color : STATUS_COLORS[key]; }
+function keyOf(edge) { const o = ownerOf(edge); return mode === 'owner' ? o.owner : mode === 'contractor' ? (o.contractor || 'none') : o.status; }
+function colorOf(key) { return mode === 'owner' ? orgs.get(key)?.color : mode === 'contractor' ? contractors.get(key)?.color : STATUS_COLORS[key]; }
 
 function redraw() {
   const counts = new Map();
@@ -58,12 +65,12 @@ function redraw() {
     if (!map.hasLayer(line)) line.addTo(map);
     if (isSel) line.bringToFront();
   }
-  const keys = mode === 'owner' ? own.organizations.map(o => o.id) : Object.keys(own.statuses);
+  const keys = mode === 'owner' ? own.organizations.map(o => o.id) : mode === 'contractor' ? own.contractors.map(c => c.id) : Object.keys(own.statuses);
   document.getElementById('legend').innerHTML = keys.map(k => {
     const c = counts.get(k) || {n: 0, km: 0};
-    const label = mode === 'owner' ? orgs.get(k).short : own.statuses[k];
+    const label = mode === 'owner' ? orgs.get(k).short : mode === 'contractor' ? contractors.get(k).name : own.statuses[k];
     return `<li data-key="${k}" class="${hidden.has(k) ? 'off' : ''}"><i style="background:${colorOf(k)}"></i>
-      <span>${label}</span><b>${c.km.toFixed(0)} км</b></li>`;
+      <span>${label}</span><b>${c.km < 10 ? c.km.toFixed(1) : c.km.toFixed(0)} км</b></li>`;
   }).join('');
 }
 
@@ -99,7 +106,7 @@ function select(way) {
       <dt>OSM</dt><dd><a href="https://www.openstreetmap.org/way/${way}" target="_blank">way ${way}</a> · ${edge.highway} · ${km.toFixed(2)} км</dd>
       ${edge.bus ? `<dt>Автобусы</dt><dd>${esc(edge.bus.join(', '))}</dd>` : ''}
       <dt>Владелец</dt><dd><i class="dot" style="background:${orgs.get(o.owner).color}"></i>${esc(orgs.get(o.owner).name)}</dd>
-      <dt>Исполнитель</dt><dd>${esc(o.executor)}</dd>
+      <dt>Исполнитель</dt><dd>${esc(o.executor)}${o.work ? '<br><small>' + esc(o.work) + '</small>' : ''}${o.executorBasis ? '<br><small>' + esc(o.executorBasis) + '</small>' : ''}</dd>
       <dt>Основание</dt><dd>${esc(o.basis)}</dd>
       <dt>Статус</dt><dd><span class="badge" style="background:${STATUS_COLORS[o.status]}">${esc(own.statuses[o.status])}</span>
         ${o.source === 'override' ? ' · ручная правка' : ' · правило'}</dd>
@@ -107,14 +114,14 @@ function select(way) {
     <details ${o.source === 'override' ? 'open' : ''}><summary>Уточнить принадлежность</summary>
       <form id="edit">
         <label>Владелец<select name="owner">${own.organizations.map(g => `<option value="${g.id}" ${g.id === o.owner ? 'selected' : ''}>${esc(g.short)}</option>`).join('')}</select></label>
-        <label>Исполнитель<input name="executor" value="${esc(o.executor)}"></label>
+        <label>Исполнитель<select name="contractor">${own.contractors.map(c => `<option value="${c.id}" ${c.id === (o.contractor || 'none') ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
         <label>Основание (документ, ссылка)<input name="basis" value="${esc(o.basis)}"></label>
         <label>Статус<select name="status">${Object.entries(own.statuses).map(([k, v]) => `<option value="${k}" ${k === o.status ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
         <div class="row"><button>Сохранить</button>${o.source === 'override' ? '<button type="button" id="reset">Сбросить правку</button>' : ''}<button type="button" id="close">Закрыть</button></div>
       </form>
     </details>`;
   card.querySelector('#edit').addEventListener('submit', e => {
-    e.preventDefault(); save(way, Object.fromEntries(new FormData(e.target)));
+    e.preventDefault(); const v = Object.fromEntries(new FormData(e.target)); v.executor = contractors.get(v.contractor).name; save(way, v);
   });
   card.querySelector('#reset')?.addEventListener('click', () => save(way, null));
   card.querySelector('#close').addEventListener('click', () => select(null));
