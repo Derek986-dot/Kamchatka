@@ -17,7 +17,7 @@ for (const l of own.lots) for (const st of l.streets) lotByStreet.set(st, l);
 const lotOf = edge => (['service', 'track'].includes(edge.highway) ? null : lotByStreet.get(edge.name)) || null;
 const assignByStreet = new Map();
 for (const a of own.streetAssignments) for (const st of a.streets) assignByStreet.set(st, a);
-let mode = new URLSearchParams(location.search).get('m') || 'owner', hideService = true, selected = null;
+let mode = new URLSearchParams(location.search).get('m') || 'contractor', hideService = true, selected = null;
 const hidden = new Set(); // ключи легенды, скрытые фильтром
 
 // Принадлежность участка: ручная правка по OSM way > первое подходящее правило.
@@ -81,7 +81,7 @@ function keyOf(edge) {
   const o = ownerOf(edge);
   if (mode === 'demo') { const c = o.contractor || 'none'; return c !== 'none' ? c : isYard(edge) ? 'yard' : demoOf.get(edge.id); }
   if (mode === 'owner') return o.owner;
-  if (mode === 'contractor') { const c = o.contractor || 'none'; return c !== 'none' ? c : isYard(edge) ? 'yard' : lotOf(edge) ? 'tender' : 'open'; }
+  if (mode === 'contractor') { const c = o.contractor || 'none'; return c !== 'none' ? c : isYard(edge) ? 'yard' : lotOf(edge) ? 'tender' : demoOf.get(edge.id); }
   if (mode === 'lot') return lotOf(edge)?.id || (isYard(edge) ? 'yard' : 'nolot');
   return o.status;
 }
@@ -97,12 +97,13 @@ function redraw() {
     const c = counts.get(key) || {n: 0, km: 0}; c.n++; c.km += edge.km; counts.set(key, c);
     const visible = !hidden.has(key) && !(hideService && ['service', 'track'].includes(edge.highway));
     const isSel = selected && edge.way === selected;
+    const guess = mode === 'contractor' && !isYard(edge) && (ownerOf(edge).contractor || 'none') === 'none' && !lotOf(edge);
     if (!visible && !isSel) { line.remove(); continue; }
-    line.setStyle({color: isSel ? '#00e5ff' : colorOf(key), weight: (WEIGHT[edge.highway] || 1.5) + (isSel ? 4 : 0)});
+    line.setStyle({opacity: guess ? .45 : .95, color: isSel ? '#00e5ff' : colorOf(key), weight: (WEIGHT[edge.highway] || 1.5) + (isSel ? 4 : 0)});
     if (!map.hasLayer(line)) line.addTo(map);
     if (isSel) line.bringToFront();
   }
-  const keys = mode === 'owner' ? own.organizations.map(o => o.id) : (mode === 'contractor' || mode === 'demo') ? [...own.contractors.filter(c => c.id !== 'none').map(c => c.id), ...(mode === 'demo' ? ['yard'] : ['tender', 'open', 'yard'])] : mode === 'lot' ? [...own.lots.filter(l => l.streets.length).map(l => l.id), 'nolot', 'yard'] : Object.keys(own.statuses);
+  const keys = mode === 'owner' ? own.organizations.map(o => o.id) : (mode === 'contractor' || mode === 'demo') ? [...own.contractors.filter(c => c.id !== 'none').map(c => c.id), ...(mode === 'demo' ? ['yard'] : ['tender', 'yard'])] : mode === 'lot' ? [...own.lots.filter(l => l.streets.length).map(l => l.id), 'nolot', 'yard'] : Object.keys(own.statuses);
   document.getElementById('legend').innerHTML = keys.map(k => {
     const c = counts.get(k) || {n: 0, km: 0};
     const label = SYN[k] ? SYN[k].label : mode === 'owner' ? orgs.get(k).short : (mode === 'contractor' || mode === 'demo') ? contractors.get(k).name : mode === 'lot' ? own.lots.find(l => l.id === k).short : own.statuses[k];
@@ -115,6 +116,7 @@ document.getElementById('legend').addEventListener('click', e => {
   const k = e.target.closest('li')?.dataset.key; if (!k) return;
   hidden.has(k) ? hidden.delete(k) : hidden.add(k); redraw();
 });
+document.getElementById('mode').value = mode;
 document.getElementById('mode').addEventListener('change', e => { mode = e.target.value; hidden.clear(); redraw(); });
 document.getElementById('hide-service').addEventListener('change', e => { hideService = e.target.checked; redraw(); });
 
