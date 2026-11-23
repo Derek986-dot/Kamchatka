@@ -154,9 +154,11 @@ def canon(out):
 def test_determinism(hgs):
     P("## (d) Determinism (same seed twice)\n")
     inst = get_inst("small", 2, mode="mixed", ready=True, deadlines=True)
-    a = solve(hgs, inst, 3, seed=7, max_iter_no_improve=300)
-    b = solve(hgs, inst, 3, seed=7, max_iter_no_improve=300)
-    c = solve(hgs, inst, 3, seed=8, max_iter_no_improve=300)
+    # Stagnation (not wall-clock) must end the run: with time-limit-bound
+    # termination two identical calls may legitimately differ on slow CI.
+    a = solve(hgs, inst, 5, seed=7, max_iter_no_improve=30)
+    b = solve(hgs, inst, 5, seed=7, max_iter_no_improve=30)
+    c = solve(hgs, inst, 5, seed=8, max_iter_no_improve=30)
     if a["err"] or b["err"]:
         fails.append("determinism: run failed: %s" % (a["err"] or b["err"]))
         P("FAIL: solver run failed\n"); return

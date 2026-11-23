@@ -6,8 +6,7 @@
 только при явном `blade_down` в импортированном GPS и после закрытия протокола.
 
 ```powershell
-$env:PYTHONPATH = 'shiftplan'
-python -m analytics.demo `
+python -m shiftplan.simulator.demo `
   --map ../../data/examples/input.json `
   --out .demo-output `
   --days 3 `

@@ -11,7 +11,8 @@
 | `frontend/` | статический HTML/CSS/JS (диспетчерская + карта) | браузер |
 | `docs/` | архитектура, API, исторический анализ, продуктовый бэклог | человек/агент |
 
-Подробности: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
+Что это за продукт и какой кейс он закрывает: [`docs/PRODUCT.md`](docs/PRODUCT.md).
+Технические подробности: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
 [`docs/API.md`](docs/API.md), README каждой папки.
 
 Задачи команды — в [`docs/product/`](docs/product/README.md): бэклог по предметам
@@ -19,8 +20,9 @@
 
 ## Быстрый старт (Windows / Linux)
 
-Нужен Python 3.11+ (рекомендуется 3.12; на 3.10 пока есть дефект с `...Z`, см.
-`docs/PROJECT_ANALYSIS.md` → F-04). HGS не обязателен: API по умолчанию считает
+Нужен Python 3.10+ (рекомендуется 3.12; суффикс `...Z` поддержан на 3.10,
+ALG-04). Зависимости тестов/Excel: `pip install -e "backend/shiftplan[test]"`
+из корня репозитория. HGS не обязателен: API по умолчанию считает
 детерминированным SWGI. Если в Windows алиас `python` не работает, используйте
 `py -3.12` вместо `python`.
 

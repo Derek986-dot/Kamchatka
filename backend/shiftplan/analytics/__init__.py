@@ -1,7 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Генератор ежедневных синтетических смен (аналитика смены, задание №3).
+"""Совместимость: генератор смен и демо переехали в ``shiftplan.simulator``.
 
-Пакет верхнего уровня ``analytics`` в каталоге ``backend/shiftplan``: CLI
-запускается из ``backend/shiftplan`` как ``python -m analytics.simulate`` и
-использует штатный пакет ``shiftplan`` (модель, планировщик, снимок, GPS).
+Канонические команды (из ``backend/shiftplan``)::
+
+    python -m shiftplan.simulator --map input.json --out out/sim
+    python -m shiftplan.simulator.demo --map input.json --out out/demo
+
+Старые имена ``python -m analytics.simulate`` / ``python -m analytics.demo``
+оставлены тонкими обёртками.
 """

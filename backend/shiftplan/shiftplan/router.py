@@ -14,9 +14,10 @@ class Router:
         self.speed = speed_ms
         self.adj = {}
         for e in problem.passable_edges(vehicle_width_m):
-            t = float(e["length_m"]) / speed_ms
+            duration = float(e["length_m"]) / speed_ms
+            cost = duration * problem.travel_multiplier(e)
             self.adj.setdefault(e["from_node"], []).append(
-                (e["to_node"], t, e["id"]))
+                (e["to_node"], cost, duration, e["id"]))
 
     def delay_at(self, node):
         return self.problem.traffic_lights.get(node, 0.0)
@@ -39,23 +40,26 @@ class Router:
                 continue
             if u == dst:
                 break
-            for v, t, eid in self.adj.get(u, []):
-                nd = d + t + self.delay_at(v)
+            for v, cost, duration, eid in self.adj.get(u, []):
+                delay = self.delay_at(v)
+                nd = d + cost + delay
                 if nd < dist.get(v, float("inf")) - 1e-12:
                     dist[v] = nd
-                    prev[v] = (u, t + self.delay_at(v), eid)
+                    prev[v] = (u, duration + delay, eid)
                     heapq.heappush(pq, (nd, v))
         if dst not in dist:
             return None, None, None
         path = [dst]
         edges = []
+        actual = 0.0
         while path[-1] != src:
-            u, _t, eid = prev[path[-1]]
+            u, step_time, eid = prev[path[-1]]
             path.append(u)
             edges.append(eid)
+            actual += step_time
         path.reverse()
         edges.reverse()
-        return dist[dst], path, edges
+        return actual, path, edges
 
     def travel(self, src, dst):
         """(время_с, путь_узлов). Недостижимо -> (None, None)."""
@@ -70,8 +74,8 @@ class Router:
             d, u = heapq.heappop(pq)
             if d > dist.get(u, float("inf")) + 1e-12:
                 continue
-            for v, t, _eid in self.adj.get(u, []):
-                nd = d + t + self.delay_at(v)
+            for v, cost, _duration, _eid in self.adj.get(u, []):
+                nd = d + cost + self.delay_at(v)
                 if nd < dist.get(v, float("inf")) - 1e-12:
                     dist[v] = nd
                     heapq.heappush(pq, (nd, v))
@@ -86,8 +90,8 @@ class Router:
         """
         radj = {}
         for u, arcs in self.adj.items():
-            for v, t, _eid in arcs:
-                radj.setdefault(v, []).append((u, t + self.delay_at(v)))
+            for v, cost, _duration, _eid in arcs:
+                radj.setdefault(v, []).append((u, cost + self.delay_at(v)))
         dist = {dst: 0.0}
         pq = [(0.0, dst)]
         while pq:
@@ -116,20 +120,23 @@ class Router:
         if not targets:
             return res
         dist = {src: 0.0}
+        actual = {src: 0.0}
         pq = [(0.0, src)]
         while pq and targets:
             d, u = heapq.heappop(pq)
             if d > dist.get(u, float("inf")) + 1e-12:
                 continue
             if u in targets:
-                res[u] = d
+                res[u] = actual[u]
                 targets.discard(u)
                 if not targets:
                     break
-            for v, t, _eid in self.adj.get(u, []):
-                nd = d + t + self.delay_at(v)
+            for v, cost, duration, _eid in self.adj.get(u, []):
+                delay = self.delay_at(v)
+                nd = d + cost + delay
                 if nd < dist.get(v, float("inf")) - 1e-12:
                     dist[v] = nd
+                    actual[v] = actual[u] + duration + delay
                     heapq.heappush(pq, (nd, v))
         return res
 
@@ -149,13 +156,13 @@ class Router:
         out = []
         for u, v in zip(path, path[1:]):
             best = None
-            for w, t, eid in self.adj.get(u, []):
+            for w, cost, duration, eid in self.adj.get(u, []):
                 if w != v:
                     continue
-                if best is None or t < best[1] - 1e-12:
-                    best = (w, t, eid)
+                if best is None or cost < best[1] - 1e-12:
+                    best = (w, cost, duration, eid)
             if best is not None:
-                out.append((v, best[1] + self.delay_at(v), best[2]))
+                out.append((v, best[2] + self.delay_at(v), best[3]))
         return out
 
 

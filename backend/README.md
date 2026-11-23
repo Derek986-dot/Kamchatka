@@ -7,8 +7,9 @@ backend/
 │   └── README.md
 ├── shiftplan/           Python-конвейер
 │   ├── shiftplan/       пакет: model/router/plows/hgs_plows/loading/plan/snapshot
-│   │   └── analytics/   GPS import/match/compare/protocol/calibration/web
-│   ├── analytics/       генератор смен (simulate.py) и демо (demo.py)
+│   │   ├── analytics/   GPS import/match/compare/protocol/calibration/web
+│   │   └── simulator/   генератор смен (simulate.py) и демо (demo.py)
+│   ├── analytics/       тонкие обёртки совместимости на shiftplan.simulator
 │   ├── tests/
 │   ├── xlsx_io.py
 │   └── make_input.py
@@ -16,10 +17,11 @@ backend/
 └── hgs/                 C++17 HGS: core/ + tests/
 ```
 
-Python: **3.11+** рекомендуется (3.12 проверено). На 3.10 есть дефект с
-`datetime.fromisoformat("...Z")` — см. F-04 в `docs/PROJECT_ANALYSIS.md`.
+Python: **3.10+** (3.12 проверено). Суффикс `...Z` разбирается единым
+`shiftplan.timeutil.parse_iso8601` (ALG-04).
 
 Зависимости: `pytest`, `openpyxl` для Excel/тестов; сам конвейер — stdlib-only.
+Установка: `pip install -e ".[test,excel]"` из `backend/shiftplan`.
 HGS — внешний бинарник.
 
 ## 1. Точки входа
@@ -29,8 +31,9 @@ HGS — внешний бинарник.
 | `python backend/api/server.py` | корень | HTTP | HTTP + статика |
 | `python -m shiftplan.cli IN OUT` | `backend/shiftplan` | `input.json` / `.xlsx` | `plan.json` |
 | `python backend/city_map.py GRAPH SCENARIO OUT` | корень | graph + scenario | `input.json` |
-| `python -m analytics.simulate --map IN --out DIR` | `backend/shiftplan` | `input.json` | synthetic days |
-| `python -m analytics.demo --map IN --out DIR` | `backend/shiftplan` | `input.json` | `demo_report.json` |
+| `python -m shiftplan.simulator --map IN --out DIR` | `backend/shiftplan` | `input.json` | synthetic days |
+| `python -m shiftplan.simulator.demo --map IN --out DIR` | `backend/shiftplan` | `input.json` | `demo_report.json` |
+| `python -m analytics.simulate` / `analytics.demo` | `backend/shiftplan` | то же | старые имена-обёртки |
 | `python -m shiftplan.analytics.cli import ...` | `backend/shiftplan` | GPS CSV | SQLite/report |
 | `python -m shiftplan.analytics.web --db ...` | `backend/shiftplan` | SQLite | HTTP dashboard |
 | `python xlsx_io.py export/import` | `backend/shiftplan` | JSON/XLSX | XLSX/JSON |
@@ -166,6 +169,34 @@ python xlsx_io.py import ../../data/examples/demo_input.xlsx ../../data/examples
 Вход: GPS CSV, trackers CSV, snapshot store.  
 Выход: SQLite + JSON-отчёт/события/профиль.
 
+### Операторский цикл разбора и калибровки
+
+```bat
+python -m shiftplan.analytics.workflow queue --db analytics.sqlite --shift zone/2026-11-23
+python -m shiftplan.analytics.workflow review --db analytics.sqlite --event E-0001-late ^
+  --protocol-version 1 --status confirmed --reason traffic --author operator1
+python -m shiftplan.analytics.workflow close --db analytics.sqlite --shift zone/2026-11-23 --author operator1
+python -m shiftplan.analytics.workflow candidate --db analytics.sqlite --out candidate.json ^
+  --min-support 30 --min-shifts 3 --author analyst
+python -m shiftplan.analytics.workflow approve --db analytics.sqlite --version CP-xxxx --author lead
+python -m shiftplan.analytics.workflow rollback --db analytics.sqlite --author lead
+python -m shiftplan.analytics.workflow apply --db analytics.sqlite --input next.json --output next2.json
+```
+
+Наблюдения сохраняются в протоколе смены; профили и решения — в SQLite
+(`calibration_profiles`, `calibration_decisions`, `calibration_state`).
+Полный сценарий и поля оператора: `docs/legacy/OPERATOR_WORKFLOW.md`.
+Покрытие смены (`planned/covered/missing/extra`, км) возвращает
+`compare_plan` в блоке `coverage`.
+
+Кандидат может содержать **edge policy** (`shiftplan-edge-policy/1`):
+`travel_multiplier` меняет выбор пути, `priority_multiplier` — вес задачи,
+`skip_service` убирает ребро из уборки (проезд остаётся). Политика строится
+только из подтверждённых событий (`--policy-min-shifts`, по умолчанию 2) и
+применяется вместе с approved-профилем (`meta.calibration_profile.edge_policy`).
+`Router` выбирает путь по cost, но таймлайн и матрицы HGS используют
+фактическое время.
+
 ## 7. HGS
 
 ```bat
@@ -176,6 +207,31 @@ cmake --build backend/hgs/core/build --config Release
 CLI: `backend/hgs/core/build/hgs.exe input.json output.json` (`-` = stdin/stdout).
 Контракт: `backend/hgs/SPEC.md`. Python-адаптер: `shiftplan/hgs_plows.py`.
 
+Сборка без Visual Studio (MinGW/WinLibs), статически:
+
+```bat
+g++ -O2 -std=c++17 -static -static-libgcc -static-libstdc++ ^
+  -o backend/hgs/core/build/hgs.exe ^
+  backend/hgs/core/main.cpp backend/hgs/core/instance.cpp backend/hgs/core/hgs.cpp
+```
+
+### Бюджет времени и seed (замеры 2026-11-23)
+
+| Вход | Задач/проходов | 1 с vs 10 с | Итог |
+|---|---|---|---|
+| tiny (exact-бенчмарк) | 5–9 | зазор 0% уже при 0.2 с | 40/40 оптимум |
+| demo | 64 | результаты идентичны | 1 с достаточно |
+| city (81k рёбер) | 52 | результаты идентичны | 1 с достаточно |
+| synthetic m300 | 300 | 3 с заметно лучше 1 с | для 300+ держать 5–10 с |
+
+Политика: дефолт остаётся **10 с** (запас для больших графов). Для входов
+до ~100 задач достаточно `--hgs-time-limit 1…2`. Multi-seed портфель не
+нужен: latency одинакова у seed 1/2/3, различаются только deadhead/makespan
+на ~0.2–0.4%; фиксированный seed сохраняет воспроизводимость.
+
+Замеры: `backend/hgs/tests/benchmark.py` (exact/greedy) и
+`backend/shiftplan/bench_engines.py` (HGS/SWGI на одном входе).
+
 ## 8. Тесты
 
 ```bat
@@ -183,8 +239,9 @@ cd backend/shiftplan
 python -m pytest tests -q
 ```
 
-Без собранного HGS: 66 passed, 9 skipped, 1 failed, 14 errors (F-03).
-С HGS ожидается 89 passed + 1 skip. HGS harness:
+Без собранного HGS — зелёный прогон: HGS-зависимые тесты skip
+(`python -m pytest tests -q -m "not requires_hgs"`). С собранным HGS —
+`137 passed, 1 skipped` (skip: нет `out/plan.json`). HGS harness:
 
 ```bat
 python backend/hgs/tests/run_tests.py --quick --hgs backend/hgs/core/build/hgs.exe

@@ -259,23 +259,83 @@ def build_hgs_instance(problem, routers, tasks):
     return instance, hgs_tasks, svc_by_tid, task_meta
 
 
+def _is_ascii(path):
+    return all(ord(ch) < 128 for ch in str(path))
+
+
+def _ascii_tempdir():
+    """Временный каталог с ASCII-путём (Windows HGS не любит кириллицу).
+
+    Сначала обычный ``%TEMP%``; если он не ASCII — ``HGS_TMP_DIR`` или
+    ``<SystemDrive>:\\hgs_tmp``. Если и это недоступно, возвращается
+    исходный каталог: ошибка будет диагностирована на уровне HGS.
+    """
+    path = tempfile.mkdtemp(prefix="shiftplan_hgs_")
+    if _is_ascii(path):
+        return path
+    base = os.environ.get("HGS_TMP_DIR") or os.path.join(
+        os.environ.get("SystemDrive", "C:"), "hgs_tmp")
+    try:
+        os.makedirs(base, exist_ok=True)
+        return tempfile.mkdtemp(prefix="shiftplan_hgs_", dir=base)
+    except OSError:
+        return path
+
+
+def _decode_hgs_output(text, source):
+    try:
+        out = json.loads(text)
+    except (TypeError, ValueError) as exc:
+        raise HgsError(
+            f"вывод HGS не разобран ({exc}); {source}") from None
+    if not isinstance(out, dict):
+        raise HgsError(f"вывод HGS не объект JSON; {source}")
+    if out.get("status") == "error":
+        raise HgsError(f"HGS вернул ошибку: {out.get('error')!r}")
+    return out
+
+
 def run_hgs(binary, instance, time_limit_s=None, seed=None, timeout_s=None):
     """Запустить бинарник HGS как subprocess, вернуть распарсенный выход.
 
-    Ошибка запуска/нулевой код/битый JSON -> HgsError с stderr.
+    Предпочтительный режим — stdin/stdout (``hgs - -``): не зависит от
+    не-ASCII путей Windows. Если потоковый запуск не удался, используется
+    файловый режим во временном каталоге с ASCII-путём (F-12 / ALG-08).
+    Неположительный лимит времени — явная ошибка до запуска (ALG-09).
     """
     params = dict(instance.get("params", {}))
     if time_limit_s is not None:
-        params["time_limit_s"] = float(time_limit_s)
+        limit = float(time_limit_s)
+        if limit <= 0:
+            raise HgsError(
+                f"time_limit_s должен быть > 0, получено {limit:g}")
+        params["time_limit_s"] = limit
     if seed is not None:
         params["seed"] = int(seed)
     inst = dict(instance, params=params)
     timeout = timeout_s or (float(params.get("time_limit_s", 10.0)) * 3 + 60)
-    tmpdir = tempfile.mkdtemp(prefix="shiftplan_hgs_")
+    payload = json.dumps(inst, ensure_ascii=False).encode("utf-8")
+
+    stream_error = ""
+    try:
+        proc = subprocess.run([binary, "-", "-"], input=payload,
+                              capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise HgsError(
+            f"HGS не уложился в {timeout:.0f} с (лимит "
+            f"{params.get('time_limit_s')} с)") from None
+    except OSError as e:
+        raise HgsError(f"не удалось запустить HGS '{binary}': {e}") from None
+    if proc.returncode == 0 and proc.stdout.strip():
+        return _decode_hgs_output(
+            proc.stdout.decode("utf-8", "replace"), "режим stdin/stdout")
+    stream_error = (proc.stderr or b"").decode("utf-8", "replace").strip()[:300]
+
+    tmpdir = _ascii_tempdir()
     inp = os.path.join(tmpdir, "in.json")
     outp = os.path.join(tmpdir, "out.json")
-    with open(inp, "w", encoding="utf-8") as f:
-        json.dump(inst, f, ensure_ascii=False)
+    with open(inp, "wb") as f:
+        f.write(payload)
     try:
         proc = subprocess.run(
             [binary, inp, outp], capture_output=True, text=True,
@@ -287,15 +347,18 @@ def run_hgs(binary, instance, time_limit_s=None, seed=None, timeout_s=None):
     except OSError as e:
         raise HgsError(f"не удалось запустить HGS '{binary}': {e}") from None
     if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()[:500]
         raise HgsError(
-            f"HGS завершился с кодом {proc.returncode}: "
-            f"{(proc.stderr or proc.stdout or '').strip()[:500]}")
+            f"HGS завершился с кодом {proc.returncode}: {detail}"
+            + (f" (stdin/stdout: {stream_error})" if stream_error else ""))
     try:
         with open(outp, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, json.JSONDecodeError) as e:
-        raise HgsError(f"вывод HGS не прочитан ({e}); stderr: "
-                       f"{(proc.stderr or '').strip()[:500]}") from None
+            text = f.read()
+    except OSError as exc:
+        raise HgsError(
+            f"вывод HGS не прочитан ({exc}); stderr: "
+            f"{(proc.stderr or '').strip()[:500]}") from None
+    return _decode_hgs_output(text, f"файл {outp}")
 
 
 def decode_routes(problem, routers, out, hgs_tasks, svc_by_tid):
@@ -308,6 +371,11 @@ def decode_routes(problem, routers, out, hgs_tasks, svc_by_tid):
     """
     if not isinstance(out, dict) or "routes" not in out:
         raise HgsValidationError(f"неожиданный формат выхода HGS: {out!r:.300}")
+    status = out.get("status")
+    if status not in ("ok", "infeasible"):
+        raise HgsValidationError(
+            f"HGS вернул неподдерживаемый статус {status!r} "
+            f"(ожидалось ok/infeasible)")
     plows = {p["id"]: p for p in problem.plows}
     expected = set(range(len(hgs_tasks)))
     seen = set()
@@ -340,9 +408,14 @@ def decode_routes(problem, routers, out, hgs_tasks, svc_by_tid):
                 raise HgsValidationError(
                     f"недостижимый перегон {node}->{task.start_node} "
                     f"(плуг {pid}, ребро {edge['id']})")
+            svc = svc_by_tid[tid].get(pid)
+            if svc is None:
+                raise HgsValidationError(
+                    f"для задачи {tid} нет service_time плуга {pid}: "
+                    f"HGS назначил недопустимого исполнителя")
             arrive = now + t
             start = max(arrive, task.ready_s)
-            end = start + svc_by_tid[tid][pid]
+            end = start + svc
             if abs(arrive - visit["arrive"]) > TIME_TOL:
                 raise HgsValidationError(
                     f"арифметика HGS не сходится: arrive {visit['arrive']} "
@@ -390,6 +463,8 @@ def plan_plows_hgs(problem, routers, tasks, unreachable, binary=None,
     unassigned из HGS (если есть) — тоже.
     """
     binary = resolve_hgs_binary(binary)
+    if not problem.plows:
+        return {}
     instance, hgs_tasks, svc_by_tid, task_meta = build_hgs_instance(
         problem, routers, tasks)
     # задачи, не попавшие в instance, -- недостижимые обязательные проходы
@@ -418,12 +493,17 @@ def plan_plows_hgs(problem, routers, tasks, unreachable, binary=None,
 
     result = {}
     for plow in problem.plows:
-        sim = simulate(routes[plow["id"]], problem, routers[plow["id"]],
+        # HGS-задачи в instance создавались с базовым плугом; для таймлайна
+        # пересобираем их с фактическим исполнителем, иначе service_time
+        # (и готовность валов) считались бы по чужой скорости.
+        route = [PlowTask(task.edge, task.pass_idx, task.eff_width,
+                          problem, plow) for task in routes[plow["id"]]]
+        sim = simulate(route, problem, routers[plow["id"]],
                        plow, with_legs=True)
         if sim is None:  # pragma: no cover - decode_routes уже проверил
             raise HgsValidationError(
                 f"симуляция маршрута {plow['id']} невозможна после валидации")
-        result[plow["id"]] = {"route": routes[plow["id"]], "sim": sim,
+        result[plow["id"]] = {"route": route, "sim": sim,
                               "objective": sim,
                               "engine": "hgs", "hgs_status": out.get("status")}
     return result

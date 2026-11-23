@@ -33,6 +33,10 @@ def export(inp_path, xlsx_path):
     ws.append(["clearance_m", meta.get("clearance_m", 0.5)])
     for prio, w in sorted(meta.get("priority_weights", {}).items()):
         ws.append([f"priority_weight_{prio}", float(w)])
+    profile = meta.get("calibration_profile")
+    if profile:
+        ws.append(["calibration_profile_json",
+                   json.dumps(profile, sort_keys=True, ensure_ascii=False)])
 
     ws = wb.create_sheet("nodes")
     ws.append(["id", "lon", "lat"])
@@ -100,6 +104,19 @@ def _rows(ws):
 def _num(v, default=0):
     return default if v is None else v
 
+
+def _bool(v, default=True):
+    if v is None:
+        return default
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return bool(v)
+    text = str(v).strip().lower()
+    if text in ("false", "0", "no", "off", "нет", ""):
+        return False
+    return True
+
 def import_xlsx(xlsx_path, json_path):
     wb = load_workbook(xlsx_path, data_only=True)
     missing = [s for s in ("meta", "nodes", "edges", "vehicles".split()[0])
@@ -124,22 +141,49 @@ def import_xlsx(xlsx_path, json_path):
     for k, v in meta_rows.items():
         if k.startswith("priority_weight_") and v is not None:
             data["meta"]["priority_weights"][k.split("_")[-1]] = float(v)
+    profile_raw = meta_rows.get("calibration_profile_json")
+    if profile_raw:
+        try:
+            data["meta"]["calibration_profile"] = json.loads(profile_raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"meta.calibration_profile_json не JSON: {exc}") from None
 
-    data["nodes"] = [{"id": int(r["id"]), "lon": float(r["lon"]),
-                      "lat": float(r["lat"])} for r in _rows(wb["nodes"])]
+    def cell(row, key, table, row_no, kind, default=None):
+        value = row.get(key, default)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            if default is not None:
+                return default
+            raise ValueError(f"{table}: строка {row_no}: пустое поле {key}")
+        try:
+            return kind(value)
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"{table}: строка {row_no}: {key} = {value!r} не приводится "
+                f"к {kind.__name__}") from None
 
-    data["edges"] = [{
-        "id": str(r["id"]),
-        "from_node": int(r["from_node"]),
-        "to_node": int(r["to_node"]),
-        "length_m": float(r["length_m"]),
-        "lanes": int(_num(r.get("lanes"), 1)),
-        "width_m": float(_num(r.get("width_m"), 6.0)),
-        "snow_cm": float(_num(r.get("snow_cm"), 0)),
-        "slope_pct": float(_num(r.get("slope_pct"), 0)),
-        "priority": int(_num(r.get("priority"), 3)),
-        "required": bool(r.get("required", True)),
-    } for r in _rows(wb["edges"])]
+    data["nodes"] = []
+    for row_no, r in enumerate(_rows(wb["nodes"]), start=2):
+        data["nodes"].append({
+            "id": cell(r, "id", "nodes", row_no, int),
+            "lon": cell(r, "lon", "nodes", row_no, float),
+            "lat": cell(r, "lat", "nodes", row_no, float),
+        })
+
+    data["edges"] = []
+    for row_no, r in enumerate(_rows(wb["edges"]), start=2):
+        data["edges"].append({
+            "id": str(cell(r, "id", "edges", row_no, str)),
+            "from_node": cell(r, "from_node", "edges", row_no, int),
+            "to_node": cell(r, "to_node", "edges", row_no, int),
+            "length_m": cell(r, "length_m", "edges", row_no, float),
+            "lanes": cell(r, "lanes", "edges", row_no, int, 1),
+            "width_m": cell(r, "width_m", "edges", row_no, float, 6.0),
+            "snow_cm": cell(r, "snow_cm", "edges", row_no, float, 0.0),
+            "slope_pct": cell(r, "slope_pct", "edges", row_no, float, 0.0),
+            "priority": cell(r, "priority", "edges", row_no, int, 3),
+            "required": _bool(r.get("required", True)),
+        })
 
     if "traffic_lights" in wb.sheetnames:
         data["traffic_lights"] = [{

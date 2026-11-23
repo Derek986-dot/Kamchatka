@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kamchatka-shiftplan"
+version = "0.1.0"
+description = "Снегоплан: планирование смен, аналитика GPS и калибровка"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+excel = ["openpyxl>=3.1,<4"]
+test = ["pytest>=8,<10", "openpyxl>=3.1,<4"]
+
+[tool.setuptools]
+packages = ["shiftplan", "shiftplan.analytics", "shiftplan.simulator",
+  "analytics"]
+py-modules = ["xlsx_io", "make_input"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "requires_hgs: нужен собранный бинарник HGS (без него тест пропускается)",
+]

@@ -49,6 +49,7 @@ def _demo_problem():
 
 
 # -------------------------------------------------------------- разрешение бинарника
+@pytest.mark.requires_hgs
 def test_resolve_binary_explicit_and_env(tmp_path, monkeypatch):
     binary = _binary_or_skip()
     assert resolve_hgs_binary(binary) == os.path.abspath(binary)
@@ -79,14 +80,16 @@ def test_swgi_explicit_needs_no_binary(monkeypatch, tmp_path):
     assert plan["metrics"]["total"]["windrows"] > 0
 
 
-def test_default_engine_is_hgs():
+@pytest.mark.requires_hgs
+def test_default_engine_is_hgs(hgs_binary):
     problem = _demo_problem()
     assert "HGS" in problem.meta.get("comment", "") or True  # мета входа не важна
-    plan = build_plan(problem)  # без engine= -> hgs
+    plan = build_plan(problem, hgs_binary=hgs_binary)  # без engine= -> hgs
     assert "HGS" in plan["meta"]["algorithm"]
 
 
 # ------------------------------------------------------------------ реальный subprocess
+@pytest.mark.requires_hgs
 def test_hgs_real_subprocess_tiny():
     """Минимальный instance через настоящий бинарник: статус ok, времена сходятся."""
     binary = _binary_or_skip()
@@ -192,6 +195,7 @@ def test_decomposition_different_blades():
         assert abs(sum(eff) - edge["width_m"]) < 1e-6
 
 
+@pytest.mark.requires_hgs
 def test_two_blades_real_hgs_run():
     """Реальный HGS на двухотвальной задаче: маршруты валидны и покрывают всё."""
     _binary_or_skip()
@@ -213,8 +217,8 @@ def test_two_blades_real_hgs_run():
 
 # ------------------------------------------------------- покрытие/недостижимость/готовность
 @pytest.fixture(scope="module")
-def hgs_plan():
-    return build_plan(_demo_problem())
+def hgs_plan(hgs_binary):
+    return build_plan(_demo_problem(), engine="hgs", hgs_binary=hgs_binary)
 
 
 def test_every_task_exactly_once(hgs_plan):
@@ -348,6 +352,7 @@ def test_build_instance_shared_index_set_remote_bases():
         assert set(svc) == {"П-01", "П-02"}
 
 
+@pytest.mark.requires_hgs
 def test_remote_bases_real_hgs_run():
     """Реальный HGS при разных базах вне фронта: всё покрыто, unreachable пуст."""
     _binary_or_skip()
@@ -406,6 +411,7 @@ def _decoded_demo():
     return problem, routers, hgs_tasks, svc_by_tid, out
 
 
+@pytest.mark.requires_hgs
 def test_decode_rejects_tampered_times():
     """Подделанное время в выходе HGS -> явная HgsValidationError (не откат)."""
     problem, routers, hgs_tasks, svc_by_tid, out = _decoded_demo()
@@ -415,6 +421,7 @@ def test_decode_rejects_tampered_times():
         decode_routes(problem, routers, bad, hgs_tasks, svc_by_tid)
 
 
+@pytest.mark.requires_hgs
 def test_decode_rejects_duplicates_and_unknown():
     problem, routers, hgs_tasks, svc_by_tid, out = _decoded_demo()
     bad = copy.deepcopy(out)
@@ -429,6 +436,7 @@ def test_decode_rejects_duplicates_and_unknown():
         decode_routes(problem, routers, bad2, hgs_tasks, svc_by_tid)
 
 
+@pytest.mark.requires_hgs
 def test_decode_rejects_wrong_executor():
     """Назначение прохода на плуг с узким отвалом -> явная ошибка."""
     problem, routers, hgs_tasks, svc_by_tid, out = _decoded_demo()
@@ -448,3 +456,104 @@ def test_decode_rejects_wrong_executor():
             decode_routes(problem, routers, bad, hgs_tasks, svc_by_tid)
         return
     pytest.skip("в демо-входе нет проходов, неподъёмных для узкого отвала")
+
+# ------------------------------------------------------- stdio / ASCII temp / валидация
+def _mini_problem_tasks():
+    with open(os.path.join(DATA, "input.json"), encoding="utf-8") as f:
+        return Problem(json.load(f))
+
+
+def test_run_hgs_rejects_nonpositive_time_limit():
+    with pytest.raises(HgsError, match="time_limit"):
+        run_hgs("no-such-binary", {"params": {}}, time_limit_s=0)
+
+
+def test_run_hgs_prefers_stdin_stdout(monkeypatch):
+    from types import SimpleNamespace
+    calls = []
+
+    def fake_run(args, **kw):
+        calls.append((args, kw))
+        return SimpleNamespace(returncode=0,
+                               stdout=b'{"status":"ok","routes":[],"unassigned":[]}',
+                               stderr=b"")
+
+    monkeypatch.setattr("shiftplan.hgs_plows.subprocess.run", fake_run)
+    out = run_hgs("hgs", {"params": {"time_limit_s": 1}})
+    assert out["status"] == "ok"
+    assert calls[0][0][-2:] == ["-", "-"]
+    assert calls[0][1]["input"]
+
+
+def test_run_hgs_falls_back_to_ascii_files(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    calls = []
+
+    def fake_run(args, **kw):
+        calls.append(args)
+        if args[-2:] == ["-", "-"]:
+            return SimpleNamespace(returncode=1, stdout=b"",
+                                   stderr=b"stdio unsupported")
+        with open(args[2], "w", encoding="utf-8") as f:
+            json.dump({"status": "ok", "routes": [], "unassigned": []}, f)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("shiftplan.hgs_plows.subprocess.run", fake_run)
+    monkeypatch.setattr("shiftplan.hgs_plows._ascii_tempdir",
+                        lambda: str(tmp_path))
+    out = run_hgs("hgs", {"params": {"time_limit_s": 1}})
+    assert out["status"] == "ok"
+    assert len(calls) == 2 and calls[1][-1] != "-"
+
+
+def test_ascii_tempdir_avoids_non_ascii(monkeypatch, tmp_path):
+    from shiftplan import hgs_plows
+    non_ascii = tmp_path / "Иван"
+    non_ascii.mkdir()
+    state = {"n": 0}
+
+    def fake_mkdtemp(prefix="", dir=None):
+        state["n"] += 1
+        if state["n"] == 1:
+            return str(non_ascii / "run")
+        return str(tmp_path / "ascii-run")
+
+    monkeypatch.setattr("shiftplan.hgs_plows.tempfile.mkdtemp", fake_mkdtemp)
+    monkeypatch.setenv("HGS_TMP_DIR", str(tmp_path))
+    result = hgs_plows._ascii_tempdir()
+    assert hgs_plows._is_ascii(result)
+
+
+def test_decode_rejects_bad_status():
+    problem = _mini_problem_tasks()
+    routers = build_routers(problem)
+    tasks, _ = build_tasks(problem)
+    _inst, hgs_tasks, svc, _meta = build_hgs_instance(problem, routers, tasks)
+    out = {"status": "error", "routes": [], "unassigned": []}
+    with pytest.raises(HgsValidationError, match="статус"):
+        decode_routes(problem, routers, out, hgs_tasks, svc)
+
+
+def test_decode_wraps_missing_service_time():
+    problem = _mini_problem_tasks()
+    routers = build_routers(problem)
+    tasks, _ = build_tasks(problem)
+    _inst, hgs_tasks, _svc, _meta = build_hgs_instance(problem, routers, tasks)
+    bad_svc = [{} for _ in hgs_tasks]
+    out = {"status": "ok", "routes": [{
+        "vehicle": problem.plows[0]["id"],
+        "visits": [{"task": 0, "arrive": 0, "start": 0, "end": 1}],
+        "return_time": 0,
+    }], "unassigned": []}
+    with pytest.raises(HgsValidationError, match="service_time"):
+        decode_routes(problem, routers, out, hgs_tasks, bad_svc)
+
+def test_run_hgs_timeout_is_clear(monkeypatch):
+    import subprocess
+
+    def fake_run(args, **kw):
+        raise subprocess.TimeoutExpired(cmd=args, timeout=kw.get("timeout"))
+
+    monkeypatch.setattr("shiftplan.hgs_plows.subprocess.run", fake_run)
+    with pytest.raises(HgsError, match="не уложился"):
+        run_hgs("hgs", {"params": {"time_limit_s": 1}})

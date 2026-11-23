@@ -3,6 +3,9 @@
 import json
 import math
 
+from .policy import (is_active, priority_multiplier, skip_service,
+                     travel_multiplier)
+
 
 class Problem:
     def __init__(self, data):
@@ -11,6 +14,8 @@ class Problem:
         self.clearance = float(self.meta.get("clearance_m", 0.5))
         self.priority_weights = {int(k): float(v) for k, v in
                                  self.meta["priority_weights"].items()}
+        self.policy = self._active_policy()
+        self.skipped_edges = []
         self.nodes = {n["id"]: (float(n["lon"]), float(n["lat"]))
                       for n in data["nodes"]}
         self.edges = data["edges"]
@@ -23,6 +28,26 @@ class Problem:
         self.plows = self.vehicles["plows"]
         self.loaders = self.vehicles["loaders"]
         self.trucks = self.vehicles["trucks"]
+
+    def _active_policy(self):
+        """Approved edge policy из calibration_profile или meta.edge_policy."""
+        profile = self.meta.get("calibration_profile")
+        if isinstance(profile, dict) and profile.get("status") == "approved":
+            policy = profile.get("edge_policy")
+            if isinstance(policy, dict):
+                # Статус политики наследуется от approved-профиля.
+                return policy
+        policy = self.meta.get("edge_policy")
+        return policy if is_active(policy) else {}
+
+    def travel_multiplier(self, edge):
+        return travel_multiplier(self.policy, edge.get("id"))
+
+    def priority_multiplier(self, edge):
+        return priority_multiplier(self.policy, edge.get("id"))
+
+    def skips_service(self, edge):
+        return skip_service(self.policy, edge.get("id"))
 
     # -- проходимость -----------------------------------------------------
     def fits(self, vehicle_width_m, edge):
@@ -79,7 +104,9 @@ class Problem:
         return n, eff
 
     def edge_weight(self, edge):
-        return self.priority_weights[int(edge["priority"])] * float(edge["length_m"])
+        return (self.priority_weights[int(edge["priority"])]
+                * float(edge["length_m"])
+                * self.priority_multiplier(edge))
 
     # -- геометрия -----------------------------------------------------------
     def node_lonlat(self, node):
@@ -101,6 +128,140 @@ class Problem:
         m_per_deg_lat = 111320.0
         return [[x + px * dist_m / m_per_deg_lon, y + py * dist_m / m_per_deg_lat]
                 for x, y in line]
+
+
+def _num(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def validate_problem(problem):
+    """Проверить вход до расчёта; ошибка — понятный ValueError.
+
+    Ловит пустые/битые данные, на которых раньше были IndexError,
+    KeyError, min() по пустому списку или деление на ноль.
+    """
+    errors = []
+    data = problem.data
+    nodes = data.get("nodes") or []
+    node_ids = set()
+    for i, node in enumerate(nodes):
+        nid = node.get("id")
+        if nid is None:
+            errors.append(f"nodes[{i}]: нет id")
+            continue
+        if nid in node_ids:
+            errors.append(f"узел {nid!r} объявлен повторно")
+        node_ids.add(nid)
+        for key in ("lon", "lat"):
+            if _num(node.get(key)) is None:
+                errors.append(f"узел {nid!r}: {key} не число")
+
+    weights = data.get("meta", {}).get("priority_weights") or {}
+    edge_ids = set()
+    for i, edge in enumerate(problem.edges or []):
+        eid = edge.get("id")
+        if eid is None:
+            errors.append(f"edges[{i}]: нет id")
+            continue
+        if eid in edge_ids:
+            errors.append(f"ребро {eid!r} объявлено повторно")
+        edge_ids.add(eid)
+        for key in ("from_node", "to_node"):
+            if edge.get(key) not in node_ids:
+                errors.append(f"ребро {eid!r}: {key}={edge.get(key)!r} "
+                              f"отсутствует в nodes")
+        length = _num(edge.get("length_m"))
+        width = _num(edge.get("width_m"))
+        if length is None or length < 0:
+            errors.append(f"ребро {eid!r}: length_m должен быть >= 0")
+        if width is None or width < 0:
+            errors.append(f"ребро {eid!r}: width_m должен быть >= 0")
+        for key in ("snow_cm", "slope_pct"):
+            if _num(edge.get(key)) is None:
+                errors.append(f"ребро {eid!r}: {key} не число")
+        try:
+            prio = int(edge.get("priority"))
+        except (TypeError, ValueError):
+            prio = None
+        if prio is None:
+            errors.append(f"ребро {eid!r}: priority не целое")
+        elif str(prio) not in {str(k) for k in weights}:
+            errors.append(f"ребро {eid!r}: priority {prio} отсутствует в "
+                          f"meta.priority_weights")
+
+    vehicles = data.get("vehicles") or {}
+    classes = (("plows", "плуг"), ("loaders", "погрузчик"),
+               ("trucks", "самосвал"))
+    seen_vehicle_ids = set()
+    for cls, label in classes:
+        rows = vehicles.get(cls) or []
+        for v in rows:
+            vid = v.get("id")
+            if vid is None:
+                errors.append(f"{cls}: машина без id")
+                continue
+            if vid in seen_vehicle_ids:
+                errors.append(f"id машины {vid!r} повторяется")
+            seen_vehicle_ids.add(vid)
+            start = _num(v.get("shift_start_s"))
+            end = _num(v.get("shift_end_s"))
+            if start is None or end is None:
+                errors.append(f"{label} {vid!r}: нет shift_start_s/shift_end_s")
+            elif end < start:
+                errors.append(f"{label} {vid!r}: shift_end_s < shift_start_s")
+            if cls == "plows":
+                for key, low in (("blade_width_m", 0), ("width_m", 0),
+                                 ("v_work_kmh", 0), ("v_empty_kmh", 0),
+                                 ("snow_ref_cm", 0)):
+                    value = _num(v.get(key))
+                    if value is None or value <= low:
+                        errors.append(f"плуг {vid!r}: {key} должен быть > 0")
+                if v.get("start_node") not in node_ids:
+                    errors.append(f"плуг {vid!r}: start_node отсутствует")
+                if v.get("end_node") not in node_ids:
+                    errors.append(f"плуг {vid!r}: end_node отсутствует")
+            elif cls == "loaders":
+                for key in ("bucket_m3", "cycle_s"):
+                    value = _num(v.get(key))
+                    if value is None or value <= 0:
+                        errors.append(f"погрузчик {vid!r}: {key} должен быть > 0")
+                if _num(v.get("width_m")) is None or _num(v.get("width_m")) <= 0:
+                    errors.append(f"погрузчик {vid!r}: width_m должен быть > 0")
+                if v.get("base_node") not in node_ids:
+                    errors.append(f"погрузчик {vid!r}: base_node отсутствует")
+            else:
+                if _num(v.get("capacity_m3")) is None or \
+                        _num(v.get("capacity_m3")) <= 0:
+                    errors.append(f"самосвал {vid!r}: capacity_m3 должен быть > 0")
+                if _num(v.get("width_m")) is None or _num(v.get("width_m")) <= 0:
+                    errors.append(f"самосвал {vid!r}: width_m должен быть > 0")
+                if v.get("start_node") not in node_ids:
+                    errors.append(f"самосвал {vid!r}: start_node отсутствует")
+
+    if not (vehicles.get("plows") or []):
+        errors.append("во входе нет плугов (vehicles.plows)")
+    if not (vehicles.get("loaders") or []):
+        errors.append("во входе нет погрузчиков (vehicles.loaders)")
+
+    dump = data.get("dump") or {}
+    if dump.get("node") not in node_ids:
+        errors.append(f"dump.node={dump.get('node')!r} отсутствует в nodes")
+    if _num(dump.get("unload_s")) is None or _num(dump.get("unload_s")) < 0:
+        errors.append("dump.unload_s должен быть числом >= 0")
+
+    for tl in data.get("traffic_lights") or []:
+        if tl.get("node") not in node_ids:
+            errors.append(f"светофор: node={tl.get('node')!r} отсутствует")
+        if _num(tl.get("avg_delay_s")) is None or \
+                _num(tl.get("avg_delay_s")) < 0:
+            errors.append("светофор: avg_delay_s должен быть >= 0")
+
+    if errors:
+        raise ValueError("некорректный вход: " + "; ".join(errors))
+    return True
 
 
 def load_problem(path):

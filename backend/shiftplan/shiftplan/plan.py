@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Сборка итогового JSON плана: таймлайны машин, события дорог, метрики."""
+from .model import validate_problem
 from .router import build_routers
 from .plows import build_tasks, plan_plows, OBJECTIVE_WEIGHTS
 from .hgs_plows import plan_plows_hgs
@@ -59,6 +60,7 @@ def build_plan(problem, engine="hgs", hgs_binary=None,
     "swgi" (детерминированная эвристика, без внешних зависимостей)."""
     if engine not in ("hgs", "swgi"):
         raise ValueError(f"неизвестный движок: {engine!r} (допустимы hgs, swgi)")
+    validate_problem(problem)
     routers = build_routers(problem)
     tasks, unreachable = build_tasks(problem)
     if engine == "hgs":
@@ -131,16 +133,20 @@ def build_plan(problem, engine="hgs", hgs_binary=None,
         "makespan_s": _r(makespan),
     }
 
+    shift_vehicles = problem.plows or problem.loaders or problem.trucks
+    shift_s = ([float(shift_vehicles[0]["shift_start_s"]),
+                float(shift_vehicles[0]["shift_end_s"])]
+               if shift_vehicles else [0.0, 0.0])
     return {
         "meta": {
             "name": "shiftplan",
             "input": problem.meta.get("name", "input"),
-            "shift_s": [problem.plows[0]["shift_start_s"],
-                        problem.plows[0]["shift_end_s"]],
+            "shift_s": shift_s,
             "algorithm": ALGORITHM_NOTE[engine] + LOADING_NOTE,
             "dump": {"node": problem.dump["node"], "name": problem.dump["name"],
                      "polygon": problem.dump["polygon"]},
             "load_points": problem.load_points,
+            "skipped_edges": sorted(set(problem.skipped_edges)),
         },
         "unreachable": unreachable,
         "road_events": road_events,
