@@ -11,7 +11,8 @@
 | `frontend/` | статический HTML/CSS/JS (диспетчерская + карта) | браузер |
 | `docs/` | архитектура, API, исторический анализ, продуктовый бэклог | человек/агент |
 
-Подробности: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
+Что это за продукт и какой кейс он закрывает: [`docs/PRODUCT.md`](docs/PRODUCT.md).
+Технические подробности: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
 [`docs/API.md`](docs/API.md), README каждой папки.
 
 Задачи команды — в [`docs/product/`](docs/product/README.md): бэклог по предметам
