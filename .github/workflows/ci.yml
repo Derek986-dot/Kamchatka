@@ -65,7 +65,8 @@ jobs:
         shell: bash
         run: |
           set -e
-          BIN=$(find backend/hgs/core/build -name 'hgs*' -type f | head -n1)
+          BIN=$(find backend/hgs/core/build -type f \( -name 'hgs.exe' -o -name 'hgs' \) | head -n1)
+          [ -n "$BIN" ] || { echo "HGS binary not found"; exit 1; }
           chmod +x "$BIN" || true
           echo "SHIFTPLAN_HGS=$(cygpath -w "$PWD/$BIN" 2>/dev/null || echo "$PWD/$BIN")" >> "$GITHUB_ENV"
 
