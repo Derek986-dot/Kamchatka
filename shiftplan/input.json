@@ -1,0 +1,513 @@
+{
+  "meta": {
+    "name": "synthetic-shiftplan-demo",
+    "comment": "Детерминированный синтетический вход; координаты условные.",
+    "priority_weights": {
+      "1": 10.0,
+      "2": 3.0,
+      "3": 1.0
+    },
+    "clearance_m": 0.5
+  },
+  "nodes": [
+    {
+      "id": 0,
+      "lon": 158.6,
+      "lat": 53.0
+    },
+    {
+      "id": 1,
+      "lon": 158.605,
+      "lat": 53.0
+    },
+    {
+      "id": 2,
+      "lon": 158.61,
+      "lat": 53.0
+    },
+    {
+      "id": 3,
+      "lon": 158.615,
+      "lat": 53.0
+    },
+    {
+      "id": 4,
+      "lon": 158.605,
+      "lat": 53.005
+    },
+    {
+      "id": 5,
+      "lon": 158.61,
+      "lat": 53.005
+    },
+    {
+      "id": 6,
+      "lon": 158.615,
+      "lat": 53.005
+    },
+    {
+      "id": 7,
+      "lon": 158.6,
+      "lat": 53.005
+    },
+    {
+      "id": 8,
+      "lon": 158.605,
+      "lat": 53.01
+    },
+    {
+      "id": 9,
+      "lon": 158.61,
+      "lat": 53.01
+    },
+    {
+      "id": 10,
+      "lon": 158.615,
+      "lat": 53.01
+    },
+    {
+      "id": 11,
+      "lon": 158.62,
+      "lat": 53.0
+    },
+    {
+      "id": 12,
+      "lon": 158.615,
+      "lat": 53.0025
+    }
+  ],
+  "edges": [
+    {
+      "id": "A1",
+      "from_node": 0,
+      "to_node": 1,
+      "length_m": 380,
+      "lanes": 2,
+      "width_m": 9.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 1,
+      "required": true
+    },
+    {
+      "id": "A2",
+      "from_node": 1,
+      "to_node": 0,
+      "length_m": 380,
+      "lanes": 2,
+      "width_m": 9.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 1,
+      "required": true
+    },
+    {
+      "id": "B1",
+      "from_node": 1,
+      "to_node": 2,
+      "length_m": 310,
+      "lanes": 2,
+      "width_m": 9.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 1,
+      "required": true
+    },
+    {
+      "id": "B2",
+      "from_node": 2,
+      "to_node": 1,
+      "length_m": 310,
+      "lanes": 2,
+      "width_m": 9.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 1,
+      "required": true
+    },
+    {
+      "id": "C1",
+      "from_node": 2,
+      "to_node": 3,
+      "length_m": 310,
+      "lanes": 2,
+      "width_m": 9.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 1,
+      "required": true
+    },
+    {
+      "id": "C2",
+      "from_node": 3,
+      "to_node": 2,
+      "length_m": 310,
+      "lanes": 2,
+      "width_m": 9.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 1,
+      "required": true
+    },
+    {
+      "id": "D1",
+      "from_node": 2,
+      "to_node": 5,
+      "length_m": 560,
+      "lanes": 2,
+      "width_m": 9.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 1,
+      "required": true
+    },
+    {
+      "id": "D2",
+      "from_node": 5,
+      "to_node": 2,
+      "length_m": 560,
+      "lanes": 2,
+      "width_m": 9.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 1,
+      "required": true
+    },
+    {
+      "id": "G1",
+      "from_node": 1,
+      "to_node": 4,
+      "length_m": 560,
+      "lanes": 1,
+      "width_m": 6.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 2,
+      "required": true
+    },
+    {
+      "id": "G2",
+      "from_node": 4,
+      "to_node": 1,
+      "length_m": 560,
+      "lanes": 1,
+      "width_m": 6.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 2,
+      "required": true
+    },
+    {
+      "id": "E1",
+      "from_node": 4,
+      "to_node": 5,
+      "length_m": 560,
+      "lanes": 1,
+      "width_m": 6.0,
+      "snow_cm": 5,
+      "slope_pct": 4,
+      "priority": 2,
+      "required": true
+    },
+    {
+      "id": "E2",
+      "from_node": 5,
+      "to_node": 4,
+      "length_m": 560,
+      "lanes": 1,
+      "width_m": 6.0,
+      "snow_cm": 5,
+      "slope_pct": 4,
+      "priority": 2,
+      "required": true
+    },
+    {
+      "id": "F1",
+      "from_node": 5,
+      "to_node": 6,
+      "length_m": 560,
+      "lanes": 1,
+      "width_m": 6.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 2,
+      "required": true
+    },
+    {
+      "id": "F2",
+      "from_node": 6,
+      "to_node": 5,
+      "length_m": 560,
+      "lanes": 1,
+      "width_m": 6.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 2,
+      "required": true
+    },
+    {
+      "id": "H1",
+      "from_node": 4,
+      "to_node": 7,
+      "length_m": 560,
+      "lanes": 1,
+      "width_m": 3.0,
+      "snow_cm": 7,
+      "slope_pct": 0,
+      "priority": 3,
+      "required": true
+    },
+    {
+      "id": "H2",
+      "from_node": 7,
+      "to_node": 4,
+      "length_m": 560,
+      "lanes": 1,
+      "width_m": 3.0,
+      "snow_cm": 7,
+      "slope_pct": 0,
+      "priority": 3,
+      "required": true
+    },
+    {
+      "id": "I1",
+      "from_node": 7,
+      "to_node": 8,
+      "length_m": 560,
+      "lanes": 1,
+      "width_m": 5.0,
+      "snow_cm": 12,
+      "slope_pct": 8,
+      "priority": 2,
+      "required": true
+    },
+    {
+      "id": "I2",
+      "from_node": 8,
+      "to_node": 7,
+      "length_m": 560,
+      "lanes": 1,
+      "width_m": 5.0,
+      "snow_cm": 12,
+      "slope_pct": 8,
+      "priority": 2,
+      "required": true
+    },
+    {
+      "id": "J1",
+      "from_node": 8,
+      "to_node": 9,
+      "length_m": 310,
+      "lanes": 1,
+      "width_m": 7.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 3,
+      "required": true
+    },
+    {
+      "id": "J2",
+      "from_node": 9,
+      "to_node": 8,
+      "length_m": 310,
+      "lanes": 1,
+      "width_m": 7.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 3,
+      "required": true
+    },
+    {
+      "id": "K1",
+      "from_node": 9,
+      "to_node": 10,
+      "length_m": 310,
+      "lanes": 1,
+      "width_m": 7.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 3,
+      "required": true
+    },
+    {
+      "id": "K2",
+      "from_node": 10,
+      "to_node": 9,
+      "length_m": 310,
+      "lanes": 1,
+      "width_m": 7.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 3,
+      "required": true
+    },
+    {
+      "id": "L1",
+      "from_node": 6,
+      "to_node": 10,
+      "length_m": 560,
+      "lanes": 1,
+      "width_m": 6.0,
+      "snow_cm": 6,
+      "slope_pct": 3,
+      "priority": 3,
+      "required": true
+    },
+    {
+      "id": "L2",
+      "from_node": 10,
+      "to_node": 6,
+      "length_m": 560,
+      "lanes": 1,
+      "width_m": 6.0,
+      "snow_cm": 6,
+      "slope_pct": 3,
+      "priority": 3,
+      "required": true
+    },
+    {
+      "id": "M1",
+      "from_node": 3,
+      "to_node": 11,
+      "length_m": 310,
+      "lanes": 1,
+      "width_m": 6.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 3,
+      "required": true
+    },
+    {
+      "id": "M2",
+      "from_node": 11,
+      "to_node": 3,
+      "length_m": 310,
+      "lanes": 1,
+      "width_m": 6.0,
+      "snow_cm": 3,
+      "slope_pct": 0,
+      "priority": 3,
+      "required": true
+    },
+    {
+      "id": "N1",
+      "from_node": 3,
+      "to_node": 12,
+      "length_m": 300,
+      "lanes": 1,
+      "width_m": 2.4,
+      "snow_cm": 4,
+      "slope_pct": 2,
+      "priority": 3,
+      "required": true
+    },
+    {
+      "id": "N2",
+      "from_node": 12,
+      "to_node": 3,
+      "length_m": 300,
+      "lanes": 1,
+      "width_m": 2.4,
+      "snow_cm": 4,
+      "slope_pct": 2,
+      "priority": 3,
+      "required": true
+    }
+  ],
+  "traffic_lights": [
+    {
+      "node": 2,
+      "cycle_s": 90.0,
+      "avg_delay_s": 30.0
+    }
+  ],
+  "load_points": [
+    {
+      "node": 0,
+      "name": "База"
+    }
+  ],
+  "dump": {
+    "node": 11,
+    "name": "Снежный полигон",
+    "unload_s": 120.0,
+    "polygon": [
+      [
+        158.619,
+        53.0005
+      ],
+      [
+        158.621,
+        53.0005
+      ],
+      [
+        158.621,
+        53.0
+      ],
+      [
+        158.619,
+        53.0
+      ]
+    ]
+  },
+  "vehicles": {
+    "plows": [
+      {
+        "id": "П-01",
+        "blade_width_m": 3.0,
+        "width_m": 2.6,
+        "v_work_kmh": 15.0,
+        "v_empty_kmh": 60.0,
+        "snow_ref_cm": 4.0,
+        "start_node": 0,
+        "end_node": 0,
+        "shift_start_s": 0.0,
+        "shift_end_s": 28800.0
+      },
+      {
+        "id": "П-02",
+        "blade_width_m": 1.7,
+        "width_m": 2.0,
+        "v_work_kmh": 12.0,
+        "v_empty_kmh": 60.0,
+        "snow_ref_cm": 4.0,
+        "start_node": 0,
+        "end_node": 0,
+        "shift_start_s": 0.0,
+        "shift_end_s": 28800.0
+      }
+    ],
+    "loaders": [
+      {
+        "id": "Погрузчик-01",
+        "width_m": 2.5,
+        "v_empty_kmh": 30.0,
+        "bucket_m3": 4.0,
+        "cycle_s": 16.0,
+        "base_node": 0,
+        "shift_start_s": 0.0,
+        "shift_end_s": 28800.0
+      }
+    ],
+    "trucks": [
+      {
+        "id": "Самосвал-01",
+        "capacity_m3": 12.0,
+        "width_m": 2.5,
+        "v_empty_kmh": 60.0,
+        "start_node": 0,
+        "shift_start_s": 0.0,
+        "shift_end_s": 28800.0
+      },
+      {
+        "id": "Самосвал-02",
+        "capacity_m3": 20.0,
+        "width_m": 2.6,
+        "v_empty_kmh": 60.0,
+        "start_node": 0,
+        "shift_start_s": 0.0,
+        "shift_end_s": 28800.0
+      }
+    ]
+  }
+}
