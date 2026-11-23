@@ -103,6 +103,10 @@ def cost_profile_fingerprint(problem):
         "snow": {e["id"]: e.get("snow_cm", 0) for e in problem.edges},
         "required": {e["id"]: bool(e.get("required", True))
                      for e in problem.edges},
+        # Approved calibration is part of planner identity; candidates are
+        # not applied and therefore cannot alter an issued snapshot.
+        "calibration_profile": problem.meta.get("calibration_profile")
+        if (problem.meta.get("calibration_profile") or {}).get("status") == "approved" else None,
     })
 
 

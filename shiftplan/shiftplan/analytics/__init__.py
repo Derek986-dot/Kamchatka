@@ -29,7 +29,16 @@
 from .gps import (ImportError_, REQUIRED_HEADERS, OPTIONAL_HEADERS,
                   get_report, import_gps, list_points,
                   load_tracker_directory, open_db)
+from .protocol import ConflictError, ProtocolStore, event_contract
+from .match import match_track, split_fragments
+from .compare import compare_plan, analyze_shift
+from .calibration import (collect_observations, fit_profile, evaluate_profile,
+                          approve_profile, rollback_profile)
 
 __all__ = ["ImportError_", "REQUIRED_HEADERS", "OPTIONAL_HEADERS",
            "get_report", "import_gps", "list_points",
-           "load_tracker_directory", "open_db"]
+           "load_tracker_directory", "open_db", "ConflictError",
+           "ProtocolStore", "event_contract"]
+__all__ += ["match_track", "split_fragments", "compare_plan", "analyze_shift"]
+__all__ += ["collect_observations", "fit_profile", "evaluate_profile",
+            "approve_profile", "rollback_profile"]

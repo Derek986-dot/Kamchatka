@@ -47,6 +47,19 @@ class Problem:
         v = float(plow["v_work_kmh"]) / 3.6
         v *= self.snow_k(edge["snow_cm"], plow["snow_ref_cm"])
         v *= self.slope_k(edge["slope_pct"])
+        # Approved calibration profiles express observed/baseline time.  A
+        # multiplier above one therefore slows the baseline speed.  Unknown
+        # or candidate profiles are intentionally ignored by the planner.
+        profile = self.meta.get("calibration_profile") or {}
+        if profile.get("status") == "approved":
+            groups = profile.get("groups", {})
+            mode = profile.get('mode', 'work')
+            key = f"{plow.get('class', 'plow')}:{mode}"
+            if abs(float(edge.get("slope_pct", 0))) >= 4.0:
+                key = f"{key}:steep"
+            item = groups.get(key) or groups.get("plow:work")
+            if item and float(item.get("multiplier", 1.0)) > 0:
+                v /= float(item["multiplier"])
         return v
 
     def empty_speed_ms(self, vehicle):
