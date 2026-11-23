@@ -25,6 +25,15 @@ window.SP = window.SP || {};
     this.onSelect = null;
 
     svg.innerHTML = "";
+    // светлый фон и контрастная сетка (паттерны, без внешних подложек)
+    var defs = el("defs", {}, svg);
+    var patMinor = el("pattern", { id: "spGridMinor", width: 44, height: 44, patternUnits: "userSpaceOnUse" }, defs);
+    el("path", { d: "M44 0H0V44", fill: "none", stroke: "#e9e5dc", "stroke-width": 1 }, patMinor);
+    var patMajor = el("pattern", { id: "spGridMajor", width: 220, height: 220, patternUnits: "userSpaceOnUse" }, defs);
+    el("path", { d: "M220 0H0V220", fill: "none", stroke: "#dcd7cb", "stroke-width": 1 }, patMajor);
+    el("rect", { x: 0, y: 0, width: "100%", height: "100%", fill: "#fbfaf7" }, svg);
+    el("rect", { x: 0, y: 0, width: "100%", height: "100%", fill: "url(#spGridMinor)" }, svg);
+    el("rect", { x: 0, y: 0, width: "100%", height: "100%", fill: "url(#spGridMajor)" }, svg);
     this.root = el("g", {}, svg);
     this.layBase = el("g", {}, this.root);
     this.layGeo = el("g", {}, this.root);
@@ -137,36 +146,51 @@ window.SP = window.SP || {};
     if (geom.type === "LineString") {
       var pts = geom.coordinates.map(proj);
       node = el("polyline", {
-        points: pts.map(function (p) { return p[0] + "," + p[1]; }).join(" ")
+        points: pts.map(function (p) { return p[0] + "," + p[1]; }).join(" "),
+        fill: "none"
       }, g);
+      node.style.setProperty("fill", "none");
     } else if (geom.type === "MultiLineString") {
       node = el("g", {}, g);
       geom.coordinates.forEach(function (line) {
         var pts = line.map(proj);
         var pl = el("polyline", {
-          points: pts.map(function (p) { return p[0] + "," + p[1]; }).join(" ")
+          points: pts.map(function (p) { return p[0] + "," + p[1]; }).join(" "),
+          fill: "none"
         }, node);
+        pl.style.setProperty("fill", "none");
         pl.__itemId = id;
       });
     } else if (geom.type === "Point") {
       var p = proj(geom.coordinates);
-      node = el("circle", { cx: p[0], cy: p[1], r: (opts && opts.r) || 6 }, g);
+      node = el("circle", {
+        cx: p[0], cy: p[1], r: (opts && opts.r) || 6,
+        fill: (opts && (opts.fill || opts.stroke)) || "#333333"
+      }, g);
     } else if (geom.type === "Polygon") {
       var rings = geom.coordinates.map(function (ring) {
         return ring.map(proj).map(function (p) { return p[0] + "," + p[1]; }).join(" ");
       });
-      node = el("polygon", { points: rings[0] || "" }, g);
-      if (rings.length > 1) el("polygon", { points: rings.slice(1).join(" "), "class": "hole" }, g);
+      node = el("polygon", {
+        points: rings.join(" "),
+        "fill-rule": "evenodd",
+        fill: (opts && opts.fill) || "rgba(120,120,120,0.15)"
+      }, g);
     } else {
       node = el("g", {}, g);
     }
+    // Стили — через setProperty (kebab-case): camelCase-назначение ломает
+    // stroke-dasharray/stroke-width, из-за чего пунктир молча не рисовался.
     var st = {};
     if (opts && opts.stroke) st.stroke = opts.stroke;
     if (opts && opts.fill) st.fill = opts.fill;
     if (opts && opts.width) st["stroke-width"] = opts.width;
     if (opts && opts.dash) st["stroke-dasharray"] = opts.dash;
-    if (opts && opts.opacity) st.opacity = opts.opacity;
-    Object.keys(st).forEach(function (k) { g.setAttribute("data-" + k, st[k]); g.style[k === "stroke-width" ? "strokeWidth" : k] = st[k]; });
+    if (opts && opts.opacity) st.opacity = String(opts.opacity);
+    Object.keys(st).forEach(function (k) {
+      g.setAttribute("data-" + k, st[k]);
+      g.style.setProperty(k, st[k]);
+    });
     node.__itemId = id;
     this.items[id] = { el: g, geom: geom, opts: opts || {} };
     return g;

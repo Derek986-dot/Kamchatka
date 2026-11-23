@@ -121,4 +121,37 @@ window.SP = window.SP || {};
     points.sort(function (a, b) { return a.t - b.t || (a.vehicle < b.vehicle ? -1 : 1); });
     return { points: points, diag: diag };
   };
+
+  /* Разбиение хронологического ряда точек на непрерывные куски трека.
+     Кусок обрывается, если между соседними точками:
+       - временной разрыв больше maxGapS (GPS молчал), или
+       - скачок физически неправдоподобен: расстояние больше, чем
+         maxSpeedMps * dt + tolM (машина не телепортируется).
+     Точки не переставляются и не выбрасываются. Возвращает массив кусков
+     (массивов точек в исходном порядке). Чистая функция, без DOM. */
+  SP.splitTrack = function (pts, opts) {
+    opts = opts || {};
+    var maxGapS = opts.maxGapS !== undefined ? opts.maxGapS : 180;
+    var maxSpeedMps = opts.maxSpeedMps !== undefined ? opts.maxSpeedMps : 22;
+    var tolM = opts.tolM !== undefined ? opts.tolM : 120;
+    function distM(a, b) {
+      var kx = 111320 * Math.cos((a.lat + b.lat) * 0.5 * Math.PI / 180);
+      var dx = (a.lon - b.lon) * kx, dy = (a.lat - b.lat) * 110540;
+      return Math.sqrt(dx * dx + dy * dy);
+    }
+    var chunks = [], cur = [];
+    (pts || []).forEach(function (p) {
+      var prev = cur[cur.length - 1];
+      if (prev) {
+        var dt = p.t - prev.t;
+        if (dt > maxGapS || distM(prev, p) > maxSpeedMps * Math.max(dt, 1) + tolM) {
+          chunks.push(cur);
+          cur = [];
+        }
+      }
+      cur.push(p);
+    });
+    if (cur.length) chunks.push(cur);
+    return chunks;
+  };
 })(window.SP);

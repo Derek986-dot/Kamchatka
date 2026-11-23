@@ -20,7 +20,7 @@ function FakeEl(tag) {
   this.children = [];
   this.parentNode = null;
   this.attrs = {};
-  this.style = {};
+  this.style = { setProperty: function (k, v) { this[k] = String(v); } };
   this.listeners = {};
   this._innerHTML = "";
   this.textContent = "";
@@ -163,7 +163,14 @@ SP.app.switchTab("analytics");
 byId["btnDemoGps"].fire("click");
 ok(SP.analytics && byId["anMsg"].innerHTML.indexOf("ДЕМО") >= 0, "демотреки сгенерированы и промаркированы");
 ok(byId["anTl"].innerHTML.indexOf("tl-row") >= 0, "GPS-таймлайн отрисован");
-ok(Object.keys(SP.app.map.items).some(function (k) { return k.indexOf("gps:") === 0; }), "треки на карте");
+ok(!Object.keys(SP.app.map.items).some(function (k) { return k.indexOf("gps:") === 0; }) &&
+  Object.keys(SP.app.map.items).some(function (k) { return k.indexOf("gps-last:") === 0; }),
+  "обзор GPS показывает позиции без соединяющих линий");
+SP.analytics.state.selectedVehicle = "П-01";
+SP.analytics.render();
+ok(Object.keys(SP.app.map.items).some(function (k) { return k === "gps:П-01"; }) &&
+  Object.keys(SP.app.map.items).some(function (k) { return k === "plan:П-01"; }),
+  "выбор машины показывает её факт и пунктирный план");
 ok(SP.analytics.state.gps.length > 0 && SP.analytics.state.gps[0].t >= 22 * 3600,
   "демо GPS после сдвига: точки в экранном времени (от 22:00)");
 

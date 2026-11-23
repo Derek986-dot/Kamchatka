@@ -70,6 +70,16 @@ let threw = false;
 try { SP.importGps("{not json", "json", "2026-01-15"); } catch (e) { threw = true; }
 ok(threw, "битый JSON бросает ошибку (набор сохраняется вызывающим кодом)");
 
+// GPS-трек не должен соединять точки через молчание или телепорт.
+const chunks = SP.splitTrack([
+  { t: 0, lat: 53, lon: 158.6 },
+  { t: 30, lat: 53.0001, lon: 158.6001 },
+  { t: 900, lat: 53.0001, lon: 158.6001 },
+  { t: 930, lat: 53.5, lon: 159.1 }
+]);
+ok(chunks.length === 3 && chunks[0].length === 2 && chunks[1].length === 1 && chunks[2].length === 1,
+  "GPS: временной разрыв и физический скачок разбивают трек");
+
 /* --- валидация входа/плана (из plan.js, проверим логику на данных) --- */
 ok(SP.DEMO_PLAN.meta.shift_s[0] === 0 && SP.DEMO_PLAN.meta.shift_s[1] === 28800, "демоплан: смена 0–28800 с");
 const inv1 = SP.DEMO_INPUT.edges.every(e => e.length_m > 0);

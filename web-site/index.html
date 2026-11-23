@@ -36,15 +36,15 @@
       <div class="row btns">
         <button class="btn primary" id="btnBuild">Построить маршруты</button>
       </div>
-      <div class="hint">
-        <b>Как это работает.</b> Интерфейс не считает маршруты сам: план строит штатный
+      <details class="hint"><summary>Как это работает и какие файлы импортировать</summary>
+        Интерфейс не считает маршруты сам: план строит штатный
         конвейер <code>shiftplan</code> (HGS по умолчанию, <code>--engine swgi</code> — без зависимостей):
         <code>python -m shiftplan.cli input.json out/plan.json</code>.
         Excel-вход (.xlsx) тоже считается конвейером: <code>python -m shiftplan.cli demo_input.xlsx out/plan.json</code>.
         Браузерный разбор XLSX не реализован — схема листов в CONTRACT.md §2, конвертация — через <code>xlsx_io.py</code>.
         Сюда импортируются <code>input.json</code> (граф + машины) и готовый <code>plan.json</code> — вместе или по отдельности.
         Форматы — CONTRACT.md §1 и §3. Время — секунды от начала условных суток.
-      </div>
+      </details>
       <h3>Диагностика</h3>
       <div id="diagBox"></div>
       <h3>Демо-время</h3>
@@ -91,13 +91,13 @@
         <label class="btn file">Импорт GPS (CSV/JSON)<input type="file" id="fileGps" accept=".csv,.json,text/csv,application/json" hidden></label>
         <button class="btn" id="btnDemoGps">Демотреки (план vs факт)</button>
       </div>
-      <div class="hint">
-        <b>Формат импорта.</b> CSV с заголовком — колонки машина
+      <details class="hint"><summary>Формат импорта GPS</summary>
+        CSV с заголовком — колонки машина
         (<code>id|vehicle|tracker</code>), время (<code>time|ts|datetime</code>, ISO или ЧЧ:ММ:СС),
         <code>lat</code>, <code>lon</code>; разделитель «;» или «,». JSON — массив объектов с теми же
         полями, <code>{points:[…]}</code> или <code>{tracks:[{vehicle, points:[…]}]}</code>.
         Координаты WGS84. При ошибке импорта текущий набор точек сохраняется.
-      </div>
+      </details>
       <h3>Выбор</h3>
       <div class="row">
         <label>Интервал от (ЧЧ:ММ)<br><input type="text" id="anFrom" placeholder="08:00"></label>

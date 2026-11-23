@@ -149,3 +149,27 @@ table.sheet tbody tr:hover { background: #16213b; }
   .tl-axis { margin-left: 130px; }
   .map-wrap { height: 320px; }
 }
+
+/* Светлая тема диспетчерской: карта и статусы остаются главным фокусом. */
+:root { --ink:#202124; --muted:#687076; --line:#e5e1d8; --surface:#fff; --wash:#f7f5f0; --accent:#f4c400; }
+body { background:#faf9f6; color:var(--ink); }
+.top { background:#fff; border-color:var(--line); padding:12px 20px; }
+.brand { font-weight:650; } h3 { color:#596067; }
+.tab-btn { background:transparent; color:#646a70; border:0; } .tab-btn:hover { background:#f2f0eb; }
+.tab-btn.active { background:#202124; color:#fff; border-color:#202124; }
+label { color:#60676d; }
+input[type="text"], input[type="date"], input[type="time"], select, textarea { background:#fff; color:var(--ink); border-color:#d8d5ce; padding:8px 9px; }
+.btn { background:#fff; color:var(--ink); border:1px solid #d8d5ce; } .btn:hover { background:#f2f0eb; }
+.btn.primary { background:var(--accent); border-color:#d7ac00; color:#252100; } .btn.primary:hover { background:#e8b900; }
+.hint { background:#fffdf5; border-color:#eee2ad; color:#6b6347; }
+.map-wrap { background:#fff; border-color:var(--line); box-shadow:0 2px 8px #312b1b0d; height:480px; }
+.edge { stroke:#b9c4d2; fill:none; } .edge.p1 { stroke:#7896bf; } .edge.p2 { stroke:#9fb0c5; } .node { fill:#657587; }
+.legend { color:#60676d; }
+.msg.ok { background:#eef8ef; border-color:#b8ddbd; } .msg.err { background:#fff0f0; border-color:#e2b1b1; } .msg.warn { background:#fff8df; border-color:#ead487; }
+.kpi { background:#fff; border-color:var(--line); } .tl-label { background:#f1f0ec; } .tl-label:hover,.tl-track { background:#e9e7e1; }
+.sheet-wrap,.note { border-color:var(--line); } table.sheet th,table.sheet td { border-color:#eeeae2; } table.sheet thead th { background:#f1f0ec; }
+.note { background:#fff; color:var(--ink); }
+table.sheet tbody tr:hover { background:#faf6df; }
+.muted { color:#687076; }
+.demo-badge { background:#fff0ad; color:#604d00; }
+@media (max-width:900px) { .layout { flex-direction:column; } .side { width:100%; max-height:none; order:2; } .content { order:1; width:100%; } .map-wrap { height:360px; } }

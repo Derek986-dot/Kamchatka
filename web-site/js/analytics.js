@@ -72,7 +72,7 @@ window.SP = window.SP || {};
     plan.vehicles.forEach(function (v, vi) {
       var late = v.id === "П-01" ? 720 : 0;          // опоздание 12 мин у первого плуга
       var detourDone = false, stopDone = false, gapDone = false;
-      var tPrev = null;
+      var detourA = -1, detourB = -1;                // объезд: смещённый участок без разрывов
       v.timeline.forEach(function (seg) {
         if (!seg.geometry) return;
         var dur = seg.end_s - seg.start_s;
@@ -81,18 +81,9 @@ window.SP = window.SP || {};
         var geom = seg.geometry;
         var segBase = SP.plan.displayS(seg.start_s); // экранное время начала (сдвиг демо-смены)
         if (v.id === "П-01" && seg.kind === "travel" && !detourDone && dur > 120) {
-          detourDone = true; // объезд: петля в сторону от маршрута
-          var mid = lerpGeom(geom, 0.5);
-          var loop = [];
-          for (var k = 0; k <= 8; k++) {
-            var ang = k / 8 * Math.PI;
-            loop.push(offsetPt(mid, 0.002 * Math.cos(ang) + 0.001, 0.0015 * Math.sin(ang) + 0.0008));
-          }
-          var t0 = segBase + late;
-          loop.forEach(function (c, i) {
-            pts.push({ vehicle: v.id, t: t0 + 60 + i * 25, lat: c[1], lon: c[0], demo: true });
-          });
-          late += 8 * 25; // объезд добавляет задержку
+          detourDone = true; // объезд: непрерывный участок рядом с геометрией маршрута
+          detourA = dur / 3;
+          detourB = Math.min(dur, detourA + 240);
         }
         for (var t = 0; t <= dur; t += step) {
           var tt = segBase + late + t;
@@ -102,6 +93,13 @@ window.SP = window.SP || {};
             tt += 600;
           }
           var p = geom.type === "Point" ? geom.coordinates : lerpGeom(geom, t / dur);
+          if (detourA >= 0 && t >= detourA && t <= detourB) {
+            // Плавный объезд: смещение нарастает и возвращается к линии,
+            // поэтому демо не создаёт искусственных диагоналей/петель.
+            var edge = Math.min(t - detourA, detourB - t);
+            var detourK = Math.min(1, edge / 120);
+            p = offsetPt(p, 0.0007 * detourK, 0.0005 * detourK);
+          }
           // остановка: серия точек в одном месте, 5 минут
           if (v.id === "Самосвал-01" && !stopDone && seg.kind === "travel" && t > dur / 3) {
             stopDone = true;
@@ -117,7 +115,6 @@ window.SP = window.SP || {};
             lon: p[0] + (rnd() - 0.5) * jit,
             demo: true
           });
-          tPrev = tt;
         }
       });
     });
@@ -126,9 +123,9 @@ window.SP = window.SP || {};
     A.demoTracks = true;
     var byV = {};
     pts.forEach(function (p) { byV[p.vehicle] = (byV[p.vehicle] || 0) + 1; });
-    showMsg("ДЕМО: сгенерированы треки по таймлайнам плана с отличиями факта: опоздание и объезд у П-01 " +
-      "(+12 мин к последующим операциям), разрыв GPS 10 мин у П-02, остановка 5 мин у Самосвал-01. " +
-      "Точек: " + pts.length + ". Это синтетика, не реальные данные.", "ok");
+    showMsg("ДЕМО: треки построены по геометриям плана; факт отличается: опоздание 12 мин и объезд у П-01, " +
+      "разрыв GPS 10 мин у П-02, остановка 5 мин у Самосвал-01. Точек: " + pts.length +
+      ". Данные синтетические.", "ok");
     renderAll();
   }
 
@@ -209,14 +206,25 @@ window.SP = window.SP || {};
     }
     // факт — по машинам
     var byV = {};
-    filtered().forEach(function (p) { (byV[p.vehicle] = byV[p.vehicle] || []).push([p.lon, p.lat]); });
+    filtered().forEach(function (p) { (byV[p.vehicle] = byV[p.vehicle] || []).push(p); });
     Object.keys(byV).forEach(function (vid) {
       var planV = plan ? plan.vehicles.find(function (x) { return x.id === vid; }) : null;
-      map.addItem("gps:" + vid, { type: "LineString", coordinates: byV[vid] },
-        { stroke: planV ? SP.vehicleColor(vid, planV.class) : "#dc2626", width: 2.5, dash: "1 5", opacity: 0.9 });
+      // GPS is chronological, but a silent period or an impossible jump must
+      // never become a diagonal line across the map. Keep each continuous
+      // chunk as its own LineString in a MultiLineString.
+      var chunks = SP.splitTrack(byV[vid]);
+      var lines = chunks.filter(function (chunk) { return chunk.length > 1; }).map(function (chunk) {
+        return chunk.map(function (p) { return [p.lon, p.lat]; });
+      });
+      // Обзор остаётся чистым: здесь только последние позиции всех машин.
+      // Полную фактическую линию показываем после выбора конкретной машины.
+      if (A.selectedVehicle === vid && lines.length)
+        map.addItem("gps:" + vid, { type: "MultiLineString", coordinates: lines },
+          { stroke: planV ? SP.vehicleColor(vid, planV.class) : "#dc2626", width: 2.5, dash: "1 5", opacity: 0.9 });
       if (byV[vid].length) {
+        var last = byV[vid][byV[vid].length - 1];
         map.addItem("gps-last:" + vid,
-          { type: "Point", coordinates: byV[vid][byV[vid].length - 1] },
+          { type: "Point", coordinates: [last.lon, last.lat] },
           { stroke: "#111827", fill: planV ? SP.vehicleColor(vid, planV.class) : "#dc2626", r: 5 });
       }
     });
