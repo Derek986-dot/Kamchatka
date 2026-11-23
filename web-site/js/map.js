@@ -101,12 +101,12 @@ window.SP = window.SP || {};
       var ln = el("line", { x1: pa[0], y1: pa[1], x2: pb[0], y2: pb[1], "class": cls }, self.layBase);
       ln.__itemId = "edge:" + e.id;
     });
+    // Nodes define graph topology and bounds. A circle for every node looks
+    // like dense speckle at city scale and hides the route lines.
     this.baseNodes.forEach(function (n) {
       var p = self.project(n.lon, n.lat);
       minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]);
       miny = Math.min(miny, p[1]); maxy = Math.max(maxy, p[1]);
-      var c = el("circle", { cx: p[0], cy: p[1], r: 4, "class": "node" }, self.layBase);
-      c.__itemId = "node:" + n.id;
     });
     this.bounds = (minx <= maxx) ? [minx, miny, maxx, maxy] : null;
     this.fit();

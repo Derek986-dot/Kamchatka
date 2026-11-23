@@ -67,7 +67,7 @@ window.SP = window.SP || {};
   function eff(s) {
     if (!S.demo) return s;
     var base = (S.plan && S.plan.meta && S.plan.meta.shift_s) ? S.plan.meta.shift_s[0] : 0;
-    return s - base + shiftStartS() + S.demoShiftMin * 60;
+    return s - base + shiftStartS();
   }
 
   /* ---------- Валидация импорта (по CONTRACT.md) ---------- */
@@ -329,7 +329,7 @@ window.SP = window.SP || {};
         return;
       }
     }
-    box.innerHTML = "<p class='muted'>Выберите машину или сегмент — здесь появятся детали.</p>";
+    box.innerHTML = "";
   }
 
   /* ---------- Карта ---------- */
@@ -388,7 +388,7 @@ window.SP = window.SP || {};
       v.timeline.forEach(function (seg, i) {
         var id = "seg:" + v.id + ":" + i;
         var opts;
-        if (seg.kind === "travel") opts = { stroke: col, width: 4.5, opacity: 0.82 };
+        if (seg.kind === "travel") opts = { stroke: col, width: 4.5, opacity: 0.82, dash: "8 5" };
         else if (seg.kind === "work") opts = { stroke: col, width: 7 };
         else if (seg.kind === "wait") opts = { stroke: "#6b7280", width: 5, dash: "5 5" };
         else if (seg.kind === "load") opts = { stroke: "#ea580c", width: 7 };
@@ -497,13 +497,13 @@ window.SP = window.SP || {};
 
   function renderLegend() {
     var box = $("legendBox");
-    var items = [
-      ["#94a3b8", "граф зоны"], ["#7dd3fc", "валы снега"],
-      ["#dc2626", "непройденные задания"], ["#b47828", "полигон сброса"]
-    ];
-    if (S.plan) S.plan.vehicles.forEach(function (v) {
-      items.push([SP.vehicleColor(v.id, v.class), v.id + " (" + v.class + ")"]);
-    });
+    var items = [["#94a3b8", "дороги"]];
+    if (S.plan) {
+      items.push(["#7dd3fc", "валы"]);
+      S.plan.vehicles.forEach(function (v) {
+        items.push([SP.vehicleColor(v.id, v.class), v.id]);
+      });
+    }
     box.innerHTML = items.map(function (it) {
       return "<span class='lg'><i style='background:" + it[0] + "'></i>" + esc(it[1]) + "</span>";
     }).join("");
@@ -576,7 +576,7 @@ window.SP = window.SP || {};
       ? "План: " + S.planName + (S.demo ? " · ДЕМО" : "") +
         (S.demo && S.demoShiftMin ? " · сдвиг +" + S.demoShiftMin + " мин" : "") +
         " · смена " + SP.fmtClock(shiftStartS()) + "–" + SP.fmtClock(shiftEndS())
-      : (S.input ? "Вход: " + S.inputName : "Нет данных");
+      : (S.input ? S.input.nodes.length + " узлов · " + S.input.edges.length + " дорог" : "");
     renderDiagnostics();
     renderTimelines();
     renderDetails();
@@ -589,6 +589,8 @@ window.SP = window.SP || {};
 
   SP.plan = {
     state: S,
+    importInput: function (text, name) { importInputJson(text, name || "input.json"); },
+    importPlan: function (text, name) { importPlanJson(text, name || "plan.json"); },
     init: function () {
       $("btnDemoInput").addEventListener("click", function () { loadDemo(false); });
       $("btnDemoPlan").addEventListener("click", function () { loadDemo(true); });
