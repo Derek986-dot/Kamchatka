@@ -22,10 +22,18 @@ def plan_metrics(plan):
                             for leg in work), 3),
         "deadhead_s": round(sum(float(leg["end_s"]) - float(leg["start_s"])
                                 for leg in travel), 3),
+        "latency": round(sum(float(p.get("latency", 0))
+                             for p in plows.values()), 3),
         "wait_s": round(sum(float(p.get("wait_s", 0))
                             for p in plows.values()), 3),
         "overtime_s": round(sum(float(p.get("overtime_s", 0))
                                 for p in plows.values()), 3),
+        "objective": round(
+            sum(float(p.get("latency", 0)) for p in plows.values())
+            + sum(float(p.get("deadhead_s", 0)) for p in plows.values())
+            + 0.5 * sum(float(p.get("wait_s", 0)) for p in plows.values())
+            + 1000.0 * sum(float(p.get("overtime_s", 0))
+                           for p in plows.values()), 3),
         "makespan_s": total.get("makespan_s"),
         "unreachable": len(plan.get("unreachable", [])),
         "windrows": total.get("windrows"),

@@ -4,14 +4,26 @@ from datetime import datetime, timezone
 
 
 def _dt(v):
-    return datetime.fromisoformat(str(v).replace("Z", "+00:00")).astimezone(timezone.utc)
+    if v is None:
+        return None
+    try:
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return None
 
 
 def _active_version(store, at=None):
     versions = store.get("versions", [])
-    if not at: return versions[-1]
+    if not at:
+        return versions[-1]
     t = _dt(at)
-    eligible = [v for v in versions if _dt(v.get("effective_from_utc", v.get("issued_at_utc"))) <= t]
+    if t is None:
+        return versions[-1]
+    eligible = []
+    for v in versions:
+        since = _dt(v.get("effective_from_utc", v.get("issued_at_utc")))
+        if since is not None and since <= t:
+            eligible.append(v)
     return eligible[-1] if eligible else versions[0]
 
 
@@ -35,11 +47,13 @@ def compare_plan(matched, snapshot_store, *, profile=None):
         events.append({"event_id": "E-STOP-" + str(stop.get("fragment_id")), "type": "stop", "confidence": 1.0, "interval": {"start_utc": stop.get("start_utc"), "end_utc": stop.get("end_utc")}, "vehicle_id": stop.get("vehicle_id"), "plan_step_ids": [], "gps_fragment_ids": [stop.get("fragment_id")], "point_refs": stop.get("point_refs", []), "consequence": {"duration_s": stop.get("duration_s")}, "source": "gps_match", "review": {"state": "open", "reason": None}})
     for p in passages:
         observed.append(dict(p))
+        if not p.get("entry_utc") or not p.get("edge_id"):
+            continue  # наблюдение без времени/ребра сравнивать не с чем
         active = _active_version(snapshot_store, p.get("entry_utc"))
         active_id = active.get("plan_version_id")
         # Resolve against the actual active version steps. Reissued plans may
         # reuse ordinal step IDs, so filtering a cross-version index is unsafe.
-        candidates = [s for s in active.get("steps", []) if s.get("type") == "work" and p.get("edge_id") in s.get("edge_ids", []) and (active_id, s["step_id"]) not in used and (not p.get("vehicle_id") or s.get("vehicle_id") == p.get("vehicle_id"))]
+        candidates = [s for s in active.get("steps", []) if s.get("type") == "work" and p.get("edge_id") in s.get("edge_ids", []) and (active_id, s["step_id"]) not in used and s.get("start_utc") and (not p.get("vehicle_id") or s.get("vehicle_id") == p.get("vehicle_id"))]
         eligible = p.get("confidence", 0) >= float(profile.get("min_confidence", .55)) and not p.get("ambiguous")
         if candidates and eligible:
             # nearest planned time, while respecting direction and active version.

@@ -49,6 +49,14 @@ def build_tasks(problem):
     unreachable = []
     for p in problem.plows:
         p["tasks"] = []
+    if not problem.plows:
+        for edge in problem.edges:
+            if edge.get("required", True):
+                unreachable.append({
+                    "edge_id": edge["id"],
+                    "reason": "во входе нет плугов — исполнителя нет",
+                })
+        return tasks, unreachable
     for edge in problem.edges:
         if not edge.get("required", True):
             continue
@@ -62,11 +70,19 @@ def build_tasks(problem):
                            "(машина + зазор)"),
             })
             continue
-        # число проходов -- от ширины самого широкого доступного отвала,
-        # исполнитель может быть любой (вставка сама выберет машину);
-        # эффективные ширины проходов не зависят от исполнителя.
+        # Число проходов -- от ширины самого широкого доступного отвала.
+        # Исполнитель обязан покрыть эффективную ширину своим отвалом (та же
+        # консервативная декомпозиция, что и в HGS-адаптере): иначе узкая
+        # машина получала бы неподъёмный проход.
         best = max(capable, key=lambda pl: pl["blade_width_m"])
         n_passes, eff = problem.passes(best, edge)
+        if n_passes <= 0:
+            unreachable.append({
+                "edge_id": edge["id"],
+                "reason": (f"ширина ребра {edge['width_m']} м даёт 0 проходов "
+                           f"(отвал {best['blade_width_m']} м)"),
+            })
+            continue
         for i in range(n_passes):
             tasks.append((edge, i, eff[i]))
     return tasks, unreachable
@@ -151,6 +167,8 @@ def plan_plows(problem, routers, tasks, unreachable):
         best = None  # (delta_total, plow_id, pos)
         for plow in sorted(problem.plows, key=lambda p: p["id"]):
             if not problem.fits(plow["width_m"], edge):
+                continue
+            if float(plow["blade_width_m"]) + 1e-6 < eff_width:
                 continue
             router = routers[plow["id"]]
             task = PlowTask(edge, pass_idx, eff_width, problem, plow)

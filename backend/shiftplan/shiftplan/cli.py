@@ -28,6 +28,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from shiftplan.hgs_plows import HgsError  # noqa: E402
 from shiftplan.model import load_problem  # noqa: E402
 from shiftplan.plan import build_plan  # noqa: E402
 
@@ -66,10 +67,14 @@ def main(argv=None):
                          "по умолчанию -- текущее время")
     args = ap.parse_args(argv)
 
-    problem = _load_input(args.input)
-    plan = build_plan(problem, engine=args.engine, hgs_binary=args.hgs,
-                      hgs_time_limit_s=args.hgs_time_limit,
-                      hgs_seed=args.hgs_seed)
+    try:
+        problem = _load_input(args.input)
+        plan = build_plan(problem, engine=args.engine, hgs_binary=args.hgs,
+                          hgs_time_limit_s=args.hgs_time_limit,
+                          hgs_seed=args.hgs_seed)
+    except (HgsError, ValueError, OSError) as e:
+        print(f"ошибка: {e}", file=sys.stderr)
+        return 2
 
     out_dir = os.path.dirname(os.path.abspath(args.output))
     if out_dir and not os.path.isdir(out_dir):

@@ -168,11 +168,14 @@ def load_tracker_directory(path):
     rows = [r for r in rows if any(c.strip() for c in r)]
     if not rows:
         raise ImportError_(f"{path}: пустой справочник трекеров")
-    header = [h.strip() for h in rows[0]]
+    header = [h.strip().lower() for h in rows[0]]
     missing = [h for h in TRACKER_HEADERS if h not in header]
     if missing:
         raise ImportError_(f"{path}: нет колонок {missing}; ожидаются "
                            f"{list(TRACKER_HEADERS)}")
+    dupes = sorted({h for h in header if header.count(h) > 1 and h})
+    if dupes:
+        raise ImportError_(f"{path}: дублирующиеся колонки {dupes}")
     col = {h: header.index(h) for h in TRACKER_HEADERS}
     intervals = []
     for i, row in enumerate(rows[1:], start=2):
@@ -235,12 +238,15 @@ def _parse_rows(data):
         raise ImportError_(f"не разобран как CSV: {e}") from None
     if not rows:
         raise ImportError_("CSV без строк")
-    header = [h.strip() for h in rows[0]]
+    header = [h.strip().lower() for h in rows[0]]
     missing = [h for h in REQUIRED_HEADERS if h not in header]
     if missing:
         raise ImportError_(f"нет обязательных колонок {missing}; ожидаются "
                            f"{list(REQUIRED_HEADERS)} + опциональные "
                            f"{list(OPTIONAL_HEADERS)}")
+    dupes = sorted({h for h in header if header.count(h) > 1 and h})
+    if dupes:
+        raise ImportError_(f"дублирующиеся колонки: {dupes}")
     col = {h: header.index(h) for h in header}
 
     def parse(row):

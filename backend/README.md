@@ -186,8 +186,9 @@ cd backend/shiftplan
 python -m pytest tests -q
 ```
 
-Без собранного HGS: 66 passed, 9 skipped, 1 failed, 14 errors (F-03).
-С HGS ожидается 89 passed + 1 skip. HGS harness:
+Без собранного HGS — зелёный прогон: HGS-зависимые тесты skip
+(`python -m pytest tests -q -m "not requires_hgs"`). С собранным HGS —
+`137 passed, 1 skipped` (skip: нет `out/plan.json`). HGS harness:
 
 ```bat
 python backend/hgs/tests/run_tests.py --quick --hgs backend/hgs/core/build/hgs.exe

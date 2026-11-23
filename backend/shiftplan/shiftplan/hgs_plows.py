@@ -463,6 +463,8 @@ def plan_plows_hgs(problem, routers, tasks, unreachable, binary=None,
     unassigned из HGS (если есть) — тоже.
     """
     binary = resolve_hgs_binary(binary)
+    if not problem.plows:
+        return {}
     instance, hgs_tasks, svc_by_tid, task_meta = build_hgs_instance(
         problem, routers, tasks)
     # задачи, не попавшие в instance, -- недостижимые обязательные проходы
@@ -491,12 +493,17 @@ def plan_plows_hgs(problem, routers, tasks, unreachable, binary=None,
 
     result = {}
     for plow in problem.plows:
-        sim = simulate(routes[plow["id"]], problem, routers[plow["id"]],
+        # HGS-задачи в instance создавались с базовым плугом; для таймлайна
+        # пересобираем их с фактическим исполнителем, иначе service_time
+        # (и готовность валов) считались бы по чужой скорости.
+        route = [PlowTask(task.edge, task.pass_idx, task.eff_width,
+                          problem, plow) for task in routes[plow["id"]]]
+        sim = simulate(route, problem, routers[plow["id"]],
                        plow, with_legs=True)
         if sim is None:  # pragma: no cover - decode_routes уже проверил
             raise HgsValidationError(
                 f"симуляция маршрута {plow['id']} невозможна после валидации")
-        result[plow["id"]] = {"route": routes[plow["id"]], "sim": sim,
+        result[plow["id"]] = {"route": route, "sim": sim,
                               "objective": sim,
                               "engine": "hgs", "hgs_status": out.get("status")}
     return result

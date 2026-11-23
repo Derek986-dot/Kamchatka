@@ -46,9 +46,18 @@ def make_windrows(problem, plow_result):
 def simulate_loading(problem, routers, windrows):
     """Карусель погрузчик--самосвал--полигон. Возвращает loads, timelines,
     обновлённые валы (loaded/leftover) и список остатков."""
+    if not problem.loaders:
+        raise ValueError("во входе нет погрузчиков: нужен хотя бы один "
+                         "(vehicles.loaders[0])")
     loader = problem.loaders[0]
     lrouter = routers[loader["id"]]
-    rate = float(loader["bucket_m3"]) / float(loader["cycle_s"])
+    bucket = float(loader.get("bucket_m3", 0))
+    cycle = float(loader.get("cycle_s", 0))
+    if bucket <= 0 or cycle <= 0:
+        raise ValueError(
+            f"погрузчик {loader.get('id')!r}: bucket_m3 и cycle_s "
+            f"должны быть > 0 (получено {bucket:g}, {cycle:g})")
+    rate = bucket / cycle
     shift_end = float(loader["shift_end_s"])
     dump_node = problem.dump["node"]
     unload_s = float(problem.dump["unload_s"])
