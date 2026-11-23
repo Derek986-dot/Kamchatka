@@ -70,7 +70,7 @@ jobs:
           echo "SHIFTPLAN_HGS=$(cygpath -w "$PWD/$BIN" 2>/dev/null || echo "$PWD/$BIN")" >> "$GITHUB_ENV"
 
       - name: Install python deps
-        run: pip install -e "backend/shiftplan[test]"
+        run: pip install -e "backend/shiftplan[test]" -c backend/shiftplan/constraints.txt
 
       - name: pytest (HGS is the default engine)
         working-directory: backend/shiftplan
@@ -96,7 +96,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install
-        run: pip install -e "backend/shiftplan[test]"
+        run: pip install -e "backend/shiftplan[test]" -c backend/shiftplan/constraints.txt
       - name: pytest without HGS
         working-directory: backend/shiftplan
         run: python -m pytest tests -q -m "not requires_hgs"
@@ -127,7 +127,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install python deps
-        run: pip install -e "backend/shiftplan[test]"
+        run: pip install -e "backend/shiftplan[test]" -c backend/shiftplan/constraints.txt
       - name: Adapter smoke
         run: |
           python backend/city_map.py data/maps/graph_city_data.js \
@@ -136,3 +136,4 @@ jobs:
       - name: Plan smoke (no HGS required)
         working-directory: backend/shiftplan
         run: python -m shiftplan.cli /tmp/input_city.json /tmp/plan_city.json --engine swgi
+
