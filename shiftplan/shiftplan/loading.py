@@ -81,7 +81,7 @@ def simulate_loading(problem, routers, windrows):
             continue
         if loader_avail >= shift_end - EPS:
             break  # смена погрузчика закончилась: остальное уйдёт в остатки
-        travel, path = lrouter.travel(loader_node, w["node"])
+        travel, path, edge_ids = lrouter.travel_path(loader_node, w["node"])
         if travel is None:
             w["leftover_reason"] = "погрузчик не достигает вала"
             continue
@@ -90,7 +90,7 @@ def simulate_loading(problem, routers, windrows):
             loader_tl.append({"kind": "travel", "start_s": loader_avail,
                               "end_s": arrive, "from_node": loader_node,
                               "to_node": w["node"], "purpose": "to_windrow",
-                              "path": path})
+                              "edge_ids": edge_ids, "path": path})
         loader_node = w["node"]
         loader_avail = arrive
         if loader_avail < w["ready_s"]:
@@ -104,7 +104,8 @@ def simulate_loading(problem, routers, windrows):
         while w["remaining_m3"] > EPS and loader_avail < shift_end - EPS:
             best = None
             for tr in sorted(trucks, key=lambda x: x["id"]):
-                tt, tpath = tr["router"].travel(tr["node"], w["node"])
+                tt, tpath, tedge_ids = tr["router"].travel_path(tr["node"],
+                                                                w["node"])
                 if tt is None:
                     continue
                 arrive_tr = tr["avail_s"] + tt
@@ -126,7 +127,8 @@ def simulate_loading(problem, routers, windrows):
                                        "end_s": arrive_tr,
                                        "from_node": tr["node"],
                                        "to_node": w["node"],
-                                       "purpose": "to_windrow", "path": tpath})
+                                       "purpose": "to_windrow",
+                                       "edge_ids": tedge_ids, "path": tpath})
             if arrive_tr < loader_avail:
                 tr["timeline"].append({"kind": "wait",
                                        "start_s": arrive_tr,
@@ -153,14 +155,15 @@ def simulate_loading(problem, routers, windrows):
             w["loaded_m3"] += amount
             loader_avail = end
             # самосвал везёт на полигон и освобождается после разгрузки
-            td, dpath = tr["router"].travel(w["node"], dump_node)
+            td, dpath, dedge_ids = tr["router"].travel_path(w["node"], dump_node)
             td = td if td is not None else 0.0
             arr_dump = end + td
             if td > EPS:
                 tr["timeline"].append({"kind": "travel", "start_s": end,
                                        "end_s": arr_dump, "from_node": w["node"],
                                        "to_node": dump_node,
-                                       "purpose": "to_dump", "path": dpath})
+                                       "purpose": "to_dump",
+                                       "edge_ids": dedge_ids, "path": dpath})
             tr["timeline"].append({"kind": "dump", "start_s": arr_dump,
                                    "end_s": arr_dump + unload_s,
                                    "volume_m3": amount,
@@ -169,13 +172,14 @@ def simulate_loading(problem, routers, windrows):
             tr["node"] = dump_node
 
     # возврат погрузчика на базу (для таймлайна)
-    back, bpath = lrouter.travel(loader_node, loader["base_node"])
+    back, bpath, bedge_ids = lrouter.travel_path(loader_node, loader["base_node"])
     if back is not None and back > EPS:
         loader_tl.append({"kind": "travel", "start_s": loader_avail,
                           "end_s": loader_avail + back,
                           "from_node": loader_node,
                           "to_node": loader["base_node"],
-                          "purpose": "return", "path": bpath})
+                          "purpose": "return", "edge_ids": bedge_ids,
+                          "path": bpath})
         loader_avail += back
 
     leftovers = []

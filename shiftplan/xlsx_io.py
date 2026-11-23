@@ -26,6 +26,9 @@ def export(inp_path, xlsx_path):
     meta = data["meta"]
     ws.append(["name", meta.get("name", "")])
     ws.append(["comment", meta.get("comment", "")])
+    for k in ("zone", "tz", "scale_start_utc"):
+        if meta.get(k):
+            ws.append([k, meta[k]])
     ws.append(["clearance_m", meta.get("clearance_m", 0.5)])
     for prio, w in sorted(meta.get("priority_weights", {}).items()):
         ws.append([f"priority_weight_{prio}", float(w)])
@@ -114,6 +117,9 @@ def import_xlsx(xlsx_path, json_path):
         "priority_weights": {},
         "clearance_m": float(meta_rows.get("clearance_m", 0.5)),
     }
+    for k in ("zone", "tz", "scale_start_utc"):
+        if meta_rows.get(k):
+            data["meta"][k] = str(meta_rows[k]).strip()
     for k, v in meta_rows.items():
         if k.startswith("priority_weight_") and v is not None:
             data["meta"]["priority_weights"][k.split("_")[-1]] = float(v)

@@ -80,7 +80,7 @@ def simulate(route, problem, router, plow, with_legs=False):
     completions = []
     legs = []
     for task in route:
-        t, path = router.travel(node, task.start_node)
+        t, path, edge_ids = router.travel_path(node, task.start_node)
         if t is None:
             return None
         if t > 0:
@@ -88,7 +88,7 @@ def simulate(route, problem, router, plow, with_legs=False):
             if with_legs:
                 legs.append({"kind": "travel", "start_s": now, "end_s": now + t,
                              "from_node": node, "to_node": task.start_node,
-                             "purpose": "deadhead",
+                             "purpose": "deadhead", "edge_ids": edge_ids,
                              "geometry": router.path_geometry(path)})
             now += t
         node = task.start_node
@@ -96,7 +96,8 @@ def simulate(route, problem, router, plow, with_legs=False):
         wait += start - now
         if with_legs and start > now:
             legs.append({"kind": "wait", "start_s": now, "end_s": start,
-                         "point": problem.node_lonlat(node)})
+                         "point": problem.node_lonlat(node),
+                         "point_node": node})
         end = start + task.service_s
         if with_legs:
             legs.append({"kind": "work", "start_s": start, "end_s": end,
@@ -106,7 +107,7 @@ def simulate(route, problem, router, plow, with_legs=False):
         node = task.end_node
         latency += task.weight * end
         completions.append((task, end))
-    t, path = router.travel(node, plow["end_node"])
+    t, path, edge_ids = router.travel_path(node, plow["end_node"])
     if t is None:
         return None
     deadhead += t
@@ -114,7 +115,7 @@ def simulate(route, problem, router, plow, with_legs=False):
     if with_legs:
         legs.append({"kind": "travel", "start_s": now, "end_s": return_time,
                      "from_node": node, "to_node": plow["end_node"],
-                     "purpose": "return",
+                     "purpose": "return", "edge_ids": edge_ids,
                      "geometry": router.path_geometry(path)})
     overtime = max(0.0, return_time - float(plow["shift_end_s"]))
     return {"latency": latency, "deadhead": deadhead, "wait": wait,

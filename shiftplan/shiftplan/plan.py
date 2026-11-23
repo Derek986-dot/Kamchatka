@@ -44,8 +44,7 @@ def _geom(problem, leg):
 
 
 def _clean_leg(problem, leg):
-    out = {k: v for k, v in leg.items() if k not in ("path", "geometry",
-                                                     "point_node")}
+    out = {k: v for k, v in leg.items() if k not in ("path", "geometry")}
     out["geometry"] = _geom(problem, leg)
     return out
 

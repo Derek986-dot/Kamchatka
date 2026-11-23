@@ -3,8 +3,9 @@
 Документ описывает фактическое поведение кода: `shiftplan/model.py` (загрузка
 и индексация входа), `shiftplan/cli.py` (точка входа), `shiftplan/hgs_plows.py`
 (адаптер движка HGS), `shiftplan/plows.py` (детерминированная эвристика SWGI),
-`shiftplan/loading.py`, `shiftplan/router.py` (алгоритм) и `xlsx_io.py`
-(Excel ↔ JSON). Свёрнуто в `shiftplan/plan.py` — формат выхода.
+`shiftplan/loading.py`, `shiftplan/router.py` (алгоритм), `shiftplan/snapshot.py`
+(версионируемый снимок плана) и `xlsx_io.py` (Excel ↔ JSON). Свёрнуто в
+`shiftplan/plan.py` — формат выхода.
 
 Единицы везде: метры (м), секунды (с), км/ч, м³, сантиметры снега (см),
 уклон в процентах (%). Координаты — градусы (lon, lat), WGS84.
@@ -24,6 +25,9 @@
 |---|---|---|---|---|
 | `name` | string | нет | `""` | имя задачи (копируется в выход `meta.input`) |
 | `comment` | string | нет | `""` | произвольный комментарий (маркировка источника данных) |
+| `zone` | string | нет | = `name` | зона уборки (в снимок плана копируется как `zone`) |
+| `tz` | string | нет | `"Asia/Kamchatka"` | часовой пояс отображения (метка, в расчёт не входит) |
+| `scale_start_utc` | string | нет | — | начало шкалы планирования, ISO 8601 со смещением (например `"2026-11-23T00:00:00+12:00"`). Обязателен только для экспорта снимка (`--snapshot`): через него `start_s`/`end_s` переводятся в UTC |
 | `priority_weights` | object | да | — | веса приоритетов: ключи — строки `"1".."N"`, значения — числа; вес рёбра = `priority_weights[priority] · length_m` |
 | `clearance_m` | число | нет | `0.5` | боковой зазор габарита: машина проезжает, если `width_m + clearance_m <= width_m ребра` |
 
@@ -136,7 +140,7 @@
 
 | Лист | Содержимое |
 |---|---|
-| `meta` | key/value: `name`, `comment`, `clearance_m`, `priority_weight_<prio>` |
+| `meta` | key/value: `name`, `comment`, `zone`, `tz`, `scale_start_utc`, `clearance_m`, `priority_weight_<prio>` |
 | `nodes` | `id, lon, lat` |
 | `edges` | `id, from_node, to_node, length_m, lanes, width_m, snow_cm, slope_pct, priority, required` |
 | `traffic_lights` | `node, cycle_s, avg_delay_s` (опц.) |
@@ -222,8 +226,8 @@ volume_m3}]`. `event_id` = `"З-<NNN>"`, общий для записи здес
 
 | kind | Доп. поля |
 |---|---|
-| `travel` | `from_node`, `to_node`, `purpose` (`deadhead`, `return`, `to_windrow`, `to_dump`) |
-| `wait` | `point`/`point_node`, опц. `reason` (`windrow_not_ready`, `loader_busy`) |
+| `travel` | `from_node`, `to_node`, `purpose` (`deadhead`, `return`, `to_windrow`, `to_dump`), `edge_ids` — упорядоченные направленные ID рёбер восстановленного пути (Router запоминает ребро в Dijkstra, корректно при параллельных рёбрах) |
+| `wait` | `point_node` (ID места), координаты в `geometry` (`Point`), опц. `reason` (`windrow_not_ready`, `loader_busy`) |
 | `work` | `edge_id`, `pass` (только плуги) |
 | `load` | `event_id`, `windrow_id`, `volume_m3` |
 | `dump` | `volume_m3` (только самосвалы) |
@@ -334,3 +338,83 @@ SWGI (`--engine swgi`, `shiftplan/plows.py`) — детерминированн�
 - Детерминизм: алгоритм полностью воспроизводим (tie-break лексикографический),
   но чувствителен к входным числам — JSON и Excel roundtrip приводят типы,
   порядок ключей не гарантируется.
+
+---
+
+## 7. Снимок выданного плана (`--snapshot`, `shiftplan/snapshot.py`)
+
+CLI дополнительно пишет версионируемый снимок:
+`python -m shiftplan.cli input.json out/plan.json --snapshot out/snapshot.json`.
+Структура `out/plan.json` при этом не меняется (только пополнение
+дополнительными полями, см. п. 3.7). Файл снимка — хранилище версий; минимальный
+пример формата — `shiftplan/examples/snapshot_minimal.json` (проверяется тестом
+на валидность). Модуль `snapshot.py` экспортирует `issue_snapshot` (запись/
+перевыдача), `validate_store` (целостность), `build_version`, `new_store`.
+
+### 7.1 Корень хранилища
+
+| Поле | Описание |
+|---|---|
+| `store_schema` | `"shiftplan-snapshot-store/1"` |
+| `zone` | зона (`meta.zone` или `meta.name` входа) |
+| `graph` | `version` + копия `nodes`/`edges` (все рёбра, включая `required=false`) |
+| `versions` | список версий плана, по возрастанию выдачи |
+
+`graph.version` — sha1 по топологии, геометрии и классификации (id узлов/
+координаты; у рёбер `id, from_node, to_node, length_m, lanes, width_m,
+slope_pct, priority`). Снежное состояние (`snow_cm`) и правило обслуживания
+(`required`) в версию графа не входят — они относятся к профилю стоимостей,
+поэтому перевыдача после изменения заданий/снега сохраняет ту же версию графа.
+
+### 7.2 Версия плана (`versions[i]`)
+
+| Поле | Описание |
+|---|---|
+| `plan_version_id` | `"PV-" + sha1[:12]` от содержимого (граф, профиль стоимостей, движок, шкала, шаги) — идемпотентен: повторный выпуск того же плана даёт тот же ID |
+| `shift_id` | `"<zone>/<дата scale_start_utc в локальной шкале>"` |
+| `schema_version` | `"shiftplan-snapshot/1"` |
+| `graph_version`, `planner_version` (`"shiftplan/1"`), `cost_profile_version` | идентичность данных и кода; профиль стоимостей — sha1 по `priority_weights`, `clearance_m`, `OBJECTIVE_WEIGHTS`, снегу и `required` рёбер |
+| `issued_at_utc`, `effective_from_utc` | время выдачи; вступление в силу (первая версия — от начала смены, перевыдача — от времени выдачи) |
+| `prev_plan_version_id` | ссылка на предыдущую версию (`null` для первой) |
+| `engine` | `name` (`hgs`/`swgi`), `hgs_build_id` (`basename:размер:sha256[:12]` бинарника; `null` для SWGI), `seed`, `time_limit_s`, `time_profile` (параметры HGS `{pop_min, pop_gen, max_iter_no_improve}` либо `{deterministic: true}`) |
+| `time` | исходная шкала `scale` (`unit: "s"`, `origin: "shift_start"`, границы смены) и UTC-границы: `scale_start_utc`, `shift_start_utc`, `shift_end_utc`, `tz` — перевод `start_s`/`end_s` выполняется только через сохранённое начало шкалы |
+| `vehicles` | все машины смены (плуги, погрузчик, самосвалы) с параметрами |
+| `unreachable` | как в плане |
+| `steps` | элементы плана (п. 7.3) |
+| `assignments` | версии назначений (п. 7.4) |
+
+### 7.3 Элемент плана (`steps[]`)
+
+| Поле | Описание |
+|---|---|
+| `step_id` | стабильный `"<vehicle_id>/S<NNN>"` (NNN — порядок в таймлайне машины) |
+| `vehicle_id`, `vehicle_class`, `order` | машина и порядковый номер |
+| `type` | `travel` / `work` / `wait` / `load` / `dump` |
+| `start_s`, `end_s`, `start_utc`, `end_utc` | плановое время в исходной шкале и в UTC |
+| `direction` | для движения/работы `{from_node, to_node}`; `null` для стационарных операций |
+| `edge_ids` | упорядоченные направленные ID рёбер пути (для `work` — одно ребро; для стационарных — `[]`) |
+| `task_id`, `pass`, `priority` | только уборка: стабильный `Т-<edge_id>-<pass>` (повторные проходы ребра имеют разные ID), номер прохода, приоритет коридора |
+| `place` | только стационарные операции: `{node: <id места>}`; у `load` дополнительно `event_id`, `windrow_id`, `volume_m3`; у `dump` — `volume_m3` |
+
+### 7.4 Версии назначений (`assignments[]`)
+
+Первая версия — `ASG-001` со всеми уборочными шагами (`prev_assignment_id:
+null`, вступление от начала смены). Перевыдача сравнивает уборочные шаги с
+предыдущей версией по `task_id` (исполнитель или плановое время изменились,
+задание добавлено/исключено) и дописывает новое назначение:
+`assignment_id`, `issued_at_utc`, `effective_from_utc` (момент вступления в
+силу), `prev_assignment_id` (предыдущая версия назначения), `task_ids`
+(затронутые задания, включая исключённые), `step_ids` (шаги новой версии,
+реализующие изменённые/добавленные задания), `engine`.
+
+### 7.5 Перевыдача и целостность
+
+- Повторный запуск CLI с тем же файлом снимка, зоной и версией графа
+  дописывает новую версию; исходные версии сохраняются неизменяемыми. Совпадение
+  `plan_version_id` — файловая запись пропускается (идемпотентность).
+- Несовпадение зоны или версии графа — явная ошибка `SnapshotError` с кодом
+  выхода 2; файл не изменяется (для новой зоны/графа нужен новый путь).
+- `validate_store` проверяет: ссылки `prev_plan_version_id` между версиями,
+  уникальность `step_id`, существование всех `edge_ids` шагов в версии графа,
+  соответствие `task_id`/`direction` уборочных шагов ребру, неубывание времени,
+  ссылки назначений на существующие шаги и предыдущие версии назначений.

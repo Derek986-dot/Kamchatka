@@ -73,6 +73,9 @@ def build_input():
         "meta": {
             "name": "synthetic-shiftplan-demo",
             "comment": "Детерминированный синтетический вход; координаты условные.",
+            "zone": "kamchatka-demo",
+            "tz": "Asia/Kamchatka",
+            "scale_start_utc": "2026-11-23T00:00:00+12:00",
             "priority_weights": {"1": 10.0, "2": 3.0, "3": 1.0},
             "clearance_m": 0.5,
         },

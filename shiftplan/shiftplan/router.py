@@ -21,10 +21,15 @@ class Router:
     def delay_at(self, node):
         return self.problem.traffic_lights.get(node, 0.0)
 
-    def travel(self, src, dst):
-        """(время_с, путь_узлов). Недостижимо -> (None, None)."""
+    def travel_path(self, src, dst):
+        """(время_с, путь_узлов, путь_рёбер [edge_id по порядку]).
+
+        ID рёбер запоминаются в prev ещё в Dijkstra, поэтому при
+        параллельных рёбрах между парой узлов восстанавливается ровно то
+        ребро, по которому шёл кратчайший путь. Недостижимо -> (None, None, None).
+        """
         if src == dst:
-            return 0.0, [src]
+            return 0.0, [src], []
         dist = {src: 0.0}
         prev = {}
         pq = [(0.0, src)]
@@ -34,19 +39,28 @@ class Router:
                 continue
             if u == dst:
                 break
-            for v, t, _eid in self.adj.get(u, []):
+            for v, t, eid in self.adj.get(u, []):
                 nd = d + t + self.delay_at(v)
                 if nd < dist.get(v, float("inf")) - 1e-12:
                     dist[v] = nd
-                    prev[v] = (u, t + self.delay_at(v))
+                    prev[v] = (u, t + self.delay_at(v), eid)
                     heapq.heappush(pq, (nd, v))
         if dst not in dist:
-            return None, None
+            return None, None, None
         path = [dst]
+        edges = []
         while path[-1] != src:
-            path.append(prev[path[-1]][0])
+            u, _t, eid = prev[path[-1]]
+            path.append(u)
+            edges.append(eid)
         path.reverse()
-        return dist[dst], path
+        edges.reverse()
+        return dist[dst], path, edges
+
+    def travel(self, src, dst):
+        """(время_с, путь_узлов). Недостижимо -> (None, None)."""
+        t, path, _edges = self.travel_path(src, dst)
+        return t, path
 
     def path_geometry(self, path):
         return [self.problem.node_lonlat(n) for n in path]
