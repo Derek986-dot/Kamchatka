@@ -159,3 +159,65 @@ def test_cli_status_and_review(tmp_path, capsys):
     assert workflow.main(["queue", "--db", db, "--shift", SHIFTS[0]]) == 0
     queue = json.loads(capsys.readouterr().out)
     assert queue["review_counts"]["confirmed"] == 1
+
+
+def seed_policy_shift(store, shift_id, ratio, *, missing=True):
+    """Смена с подтверждённым missing_pass и снимком для маппинга step->edge."""
+    snapshot = {"graph": {"nodes": [], "edges": [
+        {"id": "A1", "from_node": 0, "to_node": 1, "length_m": 100.0}]},
+        "versions": [{"plan_version_id": "pv-1", "steps": [
+            {"step_id": "s1", "type": "work", "edge_ids": ["A1"],
+             "pass": 0, "task_id": "Т-A1-0",
+             "start_utc": "2026-11-21T01:00:00Z",
+             "end_utc": "2026-11-21T01:10:00Z"}]}]}
+    events = [{"event_id": "miss-" + shift_id.rsplit("/", 1)[-1],
+               "type": "missing_pass", "plan_step_ids": ["s1"],
+               "vehicle_id": "П-01", "confidence": 0.9,
+               "interval": {"start_utc": "2026-11-21T01:00:00Z",
+                            "end_utc": "2026-11-21T01:10:00Z"},
+               "consequence": {"reason": "no_observed_passage"}}]
+    protocol = store.create(
+        shift_id, snapshot=snapshot, events=events,
+        observations=[observation(shift_id, ratio)] * 4, author="tester")
+    store.review(events[0]["event_id"], protocol_version=protocol["version"],
+                 status="confirmed", reason="other", author="op")
+    store.close_protocol(protocol["protocol_id"],
+                         version=protocol["version"], author="op")
+    return protocol
+
+
+def test_candidate_includes_edge_policy_from_confirmed_signals(tmp_path):
+    store = make_store(tmp_path)
+    seed_policy_shift(store, SHIFTS[0], 1.1)
+    seed_policy_shift(store, SHIFTS[1], 1.2)
+    seed_shift(store, SHIFTS[2], 1.3)
+    profile = workflow.build_candidate(store, min_support=1, min_shifts=1,
+                                       policy_min_shifts=2, author="analyst")
+    policy = profile.get("edge_policy") or {}
+    assert policy.get("edges"), "политика должна появиться из 2 смен"
+    rule = policy["edges"]["A1"]
+    assert rule["priority_multiplier"] > 1.0
+    assert rule["evidence"]["missing_shifts"] == 2
+    assert profile["metrics"]["edge_policy"]["edges"] == 1
+    store.approve_profile(profile["version"], author="lead")
+    out = tmp_path / "with_policy.json"
+    workflow.apply_profile(store, INPUT, str(out))
+    problem = load_problem(str(out))
+    assert problem.priority_multiplier(problem.edge_by_id["A1"]) > 1.0
+
+
+def test_manual_edge_policy_skip_and_apply(tmp_path):
+    store = make_store(tmp_path)
+    profile = workflow.manual_policy(
+        store, {"A1": {"skip_service": True}}, author="operator")
+    assert profile["status"] == "candidate"
+    assert profile["edge_policy"]["edges"]["A1"]["skip_service"] is True
+    store.approve_profile(profile["version"], author="lead",
+                          comment="участок не убираем")
+    out = tmp_path / "skip_input.json"
+    workflow.apply_profile(store, INPUT, str(out))
+    problem = load_problem(str(out))
+    assert problem.skips_service(problem.edge_by_id["A1"])
+    plan = build_plan(problem, engine="swgi")
+    assert "A1" in plan["meta"]["skipped_edges"]
+    assert "A1" not in {e["edge_id"] for e in plan["road_events"]}

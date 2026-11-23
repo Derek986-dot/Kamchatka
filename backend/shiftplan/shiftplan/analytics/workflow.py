@@ -19,11 +19,15 @@ GPS сюда не входит: наблюдения уже сохранены �
 синтетический GPS прогоняется через gps/compare и создаёт те же протоколы.
 """
 import argparse
+import hashlib
 import json
 import os
 import sys
 
+from ..policy import (DEFAULTS, SCHEMA_VERSION, fingerprint as policy_fingerprint,
+                      validate_policy)
 from .calibration import (collect_observations, evaluate_profile, fit_profile)
+from .policy_learning import build_policy_candidate
 from .protocol import ProtocolStore, utc_now
 
 
@@ -82,8 +86,16 @@ def close_shift(store, shift_id, *, author):
 
 
 # ------------------------------------------------------------------ калибровка
+def _rehash(profile):
+    base = {k: v for k, v in profile.items() if k != "version"}
+    return "CP-" + hashlib.sha1(json.dumps(
+        base, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()[:12]
+
+
 def build_candidate(store, *, shift_ids=None, min_support=30, min_shifts=3,
-                    validation_shift_ids=None, author=None):
+                    validation_shift_ids=None, author=None,
+                    policy_min_shifts=2):
     """Собрать кандидата из закрытых протоколов и сохранить его в истории."""
     batches = store.closed_observations(shift_ids)
     if not batches:
@@ -113,6 +125,19 @@ def build_candidate(store, *, shift_ids=None, min_support=30, min_shifts=3,
     metrics["input_protocols"] = [
         {"shift_id": b["shift_id"], "version": b["version"],
          "observations": len(b["observations"])} for b in batches]
+    edge_policy = build_policy_candidate(
+        store, shift_ids=[b["shift_id"] for b in batches],
+        min_support=policy_min_shifts)
+    if edge_policy.get("edges"):
+        profile["edge_policy"] = edge_policy
+        profile["version"] = _rehash(profile)
+        metrics["edge_policy"] = {
+            "version": edge_policy["version"],
+            "edges": len(edge_policy["edges"]),
+            "based_on": edge_policy.get("based_on", []),
+        }
+    else:
+        metrics["edge_policy"] = {"version": None, "edges": 0}
     return store.save_candidate(profile, metrics=metrics,
                                 based_on=[b["shift_id"] for b in batches],
                                 holdout=holdout, author=author)
@@ -143,6 +168,38 @@ def apply_profile(store, input_path, output_path, *, version=None):
             "groups": sorted((profile.get("groups") or {}).keys()),
             "input": os.path.abspath(input_path),
             "output": os.path.abspath(output_path)}
+
+
+def manual_policy(store, rules, *, author=None, based_on=None):
+    """Ручной кандидат политики (например, skip_service для участка).
+
+    Создаёт policy-only профиль: тайминги не меняются, но после approve
+    применяются веса/скипы рёбер.
+    """
+    edges = {str(edge_id): dict(rule) for edge_id, rule in rules.items()}
+    if not edges:
+        raise WorkflowError("нет правил для политики")
+    policy = {
+        "schema_version": SCHEMA_VERSION,
+        "status": "candidate",
+        "defaults": dict(DEFAULTS),
+        "edges": edges,
+        "based_on": list(based_on or []),
+    }
+    policy["version"] = "EP-" + policy_fingerprint(policy)[:12]
+    validate_policy(policy)
+    profile = {
+        "schema_version": "shiftplan-policy-profile/1",
+        "version": policy["version"],
+        "status": "candidate",
+        "groups": {},
+        "edge_policy": policy,
+    }
+    metrics = {"sufficient": True, "manual": True,
+               "edge_policy_edges": len(edges)}
+    return store.save_candidate(profile, metrics=metrics,
+                                based_on=list(based_on or []), holdout=[],
+                                author=author)
 
 
 def workflow_status(store):
@@ -203,6 +260,8 @@ def main(argv=None):
                       help="ограничить смены (можно повторять)")
     cand.add_argument("--min-support", type=int, default=30)
     cand.add_argument("--min-shifts", type=int, default=3)
+    cand.add_argument("--policy-min-shifts", type=int, default=2,
+                      help="минимум смен с подтверждённым сигналом по ребру")
     cand.add_argument("--holdout", default=None,
                       help="даты holdout через запятую (YYYY-MM-DD)")
     cand.add_argument("--author", default="analyst")
@@ -218,6 +277,16 @@ def main(argv=None):
     rj.add_argument("--version", required=True)
     rj.add_argument("--author", required=True)
     rj.add_argument("--comment", default=None)
+
+    ps = sub.add_parser("policy-set", help="ручная политика рёбер (кандидат)")
+    ps.add_argument("--db", required=True)
+    ps.add_argument("--rules", default=None,
+                    help="JSON-файл {edge_id: {travel_multiplier, ...}}")
+    ps.add_argument("--edge", default=None)
+    ps.add_argument("--travel-multiplier", type=float, default=None)
+    ps.add_argument("--priority-multiplier", type=float, default=None)
+    ps.add_argument("--skip-service", action="store_true")
+    ps.add_argument("--author", required=True)
 
     rb = sub.add_parser("rollback", help="вернуть предыдущий approved-профиль")
     rb.add_argument("--db", required=True)
@@ -260,7 +329,8 @@ def main(argv=None):
             profile = build_candidate(
                 store, shift_ids=args.shifts,
                 min_support=args.min_support, min_shifts=args.min_shifts,
-                validation_shift_ids=holdout, author=args.author)
+                validation_shift_ids=holdout, author=args.author,
+                policy_min_shifts=args.policy_min_shifts)
             if args.out:
                 with open(args.out, "w", encoding="utf-8") as f:
                     json.dump(profile, f, ensure_ascii=False, indent=2)
@@ -272,6 +342,24 @@ def main(argv=None):
         elif args.cmd == "reject":
             _print(store.reject_profile(args.version, author=args.author,
                                         comment=args.comment))
+        elif args.cmd == "policy-set":
+            rules = {}
+            if args.rules:
+                with open(args.rules, encoding="utf-8") as f:
+                    rules.update(json.load(f))
+            if args.edge:
+                rule = {}
+                if args.travel_multiplier is not None:
+                    rule["travel_multiplier"] = args.travel_multiplier
+                if args.priority_multiplier is not None:
+                    rule["priority_multiplier"] = args.priority_multiplier
+                if args.skip_service:
+                    rule["skip_service"] = True
+                if not rule:
+                    raise WorkflowError(
+                        "для --edge нужен хотя бы один из множителей/--skip-service")
+                rules[args.edge] = rule
+            _print(manual_policy(store, rules, author=args.author))
         elif args.cmd == "rollback":
             _print(store.rollback_profile(author=args.author,
                                           comment=args.comment,

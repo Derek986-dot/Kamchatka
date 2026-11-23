@@ -3,6 +3,9 @@
 import json
 import math
 
+from .policy import (is_active, priority_multiplier, skip_service,
+                     travel_multiplier)
+
 
 class Problem:
     def __init__(self, data):
@@ -11,6 +14,8 @@ class Problem:
         self.clearance = float(self.meta.get("clearance_m", 0.5))
         self.priority_weights = {int(k): float(v) for k, v in
                                  self.meta["priority_weights"].items()}
+        self.policy = self._active_policy()
+        self.skipped_edges = []
         self.nodes = {n["id"]: (float(n["lon"]), float(n["lat"]))
                       for n in data["nodes"]}
         self.edges = data["edges"]
@@ -23,6 +28,26 @@ class Problem:
         self.plows = self.vehicles["plows"]
         self.loaders = self.vehicles["loaders"]
         self.trucks = self.vehicles["trucks"]
+
+    def _active_policy(self):
+        """Approved edge policy из calibration_profile или meta.edge_policy."""
+        profile = self.meta.get("calibration_profile")
+        if isinstance(profile, dict) and profile.get("status") == "approved":
+            policy = profile.get("edge_policy")
+            if isinstance(policy, dict):
+                # Статус политики наследуется от approved-профиля.
+                return policy
+        policy = self.meta.get("edge_policy")
+        return policy if is_active(policy) else {}
+
+    def travel_multiplier(self, edge):
+        return travel_multiplier(self.policy, edge.get("id"))
+
+    def priority_multiplier(self, edge):
+        return priority_multiplier(self.policy, edge.get("id"))
+
+    def skips_service(self, edge):
+        return skip_service(self.policy, edge.get("id"))
 
     # -- проходимость -----------------------------------------------------
     def fits(self, vehicle_width_m, edge):
@@ -79,7 +104,9 @@ class Problem:
         return n, eff
 
     def edge_weight(self, edge):
-        return self.priority_weights[int(edge["priority"])] * float(edge["length_m"])
+        return (self.priority_weights[int(edge["priority"])]
+                * float(edge["length_m"])
+                * self.priority_multiplier(edge))
 
     # -- геометрия -----------------------------------------------------------
     def node_lonlat(self, node):

@@ -189,6 +189,14 @@ python -m shiftplan.analytics.workflow apply --db analytics.sqlite --input next.
 Покрытие смены (`planned/covered/missing/extra`, км) возвращает
 `compare_plan` в блоке `coverage`.
 
+Кандидат может содержать **edge policy** (`shiftplan-edge-policy/1`):
+`travel_multiplier` меняет выбор пути, `priority_multiplier` — вес задачи,
+`skip_service` убирает ребро из уборки (проезд остаётся). Политика строится
+только из подтверждённых событий (`--policy-min-shifts`, по умолчанию 2) и
+применяется вместе с approved-профилем (`meta.calibration_profile.edge_policy`).
+`Router` выбирает путь по cost, но таймлайн и матрицы HGS используют
+фактическое время.
+
 ## 7. HGS
 
 ```bat

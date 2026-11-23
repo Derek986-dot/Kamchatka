@@ -58,6 +58,10 @@ def build_tasks(problem):
                 })
         return tasks, unreachable
     for edge in problem.edges:
+        if problem.skips_service(edge):
+            if edge["id"] not in problem.skipped_edges:
+                problem.skipped_edges.append(edge["id"])
+            continue
         if not edge.get("required", True):
             continue
         capable = [p for p in problem.plows if problem.fits(p["width_m"], edge)]

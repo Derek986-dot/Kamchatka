@@ -108,6 +108,7 @@ def cost_profile_fingerprint(problem):
         # not applied and therefore cannot alter an issued snapshot.
         "calibration_profile": problem.meta.get("calibration_profile")
         if (problem.meta.get("calibration_profile") or {}).get("status") == "approved" else None,
+        "edge_policy": getattr(problem, "policy", None) or None,
     })
 
 

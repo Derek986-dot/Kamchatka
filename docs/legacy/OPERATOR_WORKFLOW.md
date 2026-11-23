@@ -106,6 +106,63 @@
 Событие `extra_pass` отличается от `deviation`: это ребро плана, но проезд
 лишний; `deviation` — ребро вне планового маршрута.
 
+## 4.1 Политика рёбер (маршруты, а не только скорости)
+
+Калибровка меняет `service_time`, а политика рёбер — **выбор маршрута,
+срочность и факт уборки**:
+
+| Поле | Что делает | Где применяется |
+|---|---|---|
+| `travel_multiplier` | дороже/дешевле проезд по ребру | Dijkstra (`Router`): путь выбирается по cost, таймлайн — по фактическому времени |
+| `priority_multiplier` | срочность задачи | `weight = priority * length * multiplier` (SWGI и HGS) |
+| `skip_service` | ребро не убирается, но проезд разрешён | `build_tasks`, список `plan.meta.skipped_edges` |
+
+Формат `shiftplan-edge-policy/1`:
+
+```json
+{
+  "schema_version": "shiftplan-edge-policy/1",
+  "version": "EP-xxxxxxxxxxxx",
+  "status": "candidate",
+  "defaults": {"travel_multiplier": 1.0, "priority_multiplier": 1.0,
+               "skip_service": false},
+  "edges": {
+    "A1": {"travel_multiplier": 1.25, "priority_multiplier": 1.3,
+            "skip_service": false,
+            "evidence": {"missing": 3, "extra": 0, "deviation": 1,
+                         "missing_shifts": 2, "extra_shifts": 0,
+                         "deviation_shifts": 1}}
+  }
+}
+```
+
+Как появляется кандидат:
+
+- берутся только **подтверждённые** оператором события и только закрытые
+  протоколы;
+- `missing_pass` поднимает `priority_multiplier`;
+- `extra_pass` снижает `priority_multiplier` (ребро уже чистили лишний раз);
+- `deviation` поднимает `travel_multiplier` (маршрут обходил ребро);
+- множители ограничены `[0.5, 2]`, нужен `--policy-min-shifts` (по умолчанию 2)
+  смен с сигналом; без доказательств ребро не меняется.
+
+`skip_service` автоматически не выставляется: это явное решение оператора
+(«этот участок не убираем»). Ручная политика создаётся кандидатом и затем
+проходит approve:
+
+```bat
+python -m shiftplan.analytics.workflow policy-set --db analytics.sqlite ^
+  --edge A1 --skip-service --author operator1
+python -m shiftplan.analytics.workflow policy-set --db analytics.sqlite ^
+  --rules rules.json --author operator1
+python -m shiftplan.analytics.workflow approve --db analytics.sqlite ^
+  --version EP-xxxxxxxx --author lead
+```
+
+Политика вкладывается в калибровочный профиль
+(`calibration_profile.edge_policy`), поэтому approve/rollback и
+`cost_profile_version` общие.
+
 ## 5. Команды (ALG-17)
 
 ```bat
@@ -119,6 +176,8 @@ python -m shiftplan.analytics.workflow candidate --db analytics.sqlite ^
   --out candidate.json --min-support 30 --min-shifts 3 --author analyst
 python -m shiftplan.analytics.workflow approve --db analytics.sqlite ^
   --version CP-xxxx --author lead --comment "holdout ok"
+python -m shiftplan.analytics.workflow policy-set --db analytics.sqlite ^
+  --edge A1 --skip-service --author operator1
 python -m shiftplan.analytics.workflow rollback --db analytics.sqlite --author lead
 python -m shiftplan.analytics.workflow apply --db analytics.sqlite ^
   --input next.json --output next_calibrated.json
