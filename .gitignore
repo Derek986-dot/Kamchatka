@@ -53,3 +53,6 @@ build/
 
 # Python packaging metadata
 *.egg-info/
+
+# локальные артефакты прогонов (city/demo/bench)
+/out/

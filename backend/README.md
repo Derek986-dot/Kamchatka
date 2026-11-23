@@ -179,6 +179,31 @@ cmake --build backend/hgs/core/build --config Release
 CLI: `backend/hgs/core/build/hgs.exe input.json output.json` (`-` = stdin/stdout).
 Контракт: `backend/hgs/SPEC.md`. Python-адаптер: `shiftplan/hgs_plows.py`.
 
+Сборка без Visual Studio (MinGW/WinLibs), статически:
+
+```bat
+g++ -O2 -std=c++17 -static -static-libgcc -static-libstdc++ ^
+  -o backend/hgs/core/build/hgs.exe ^
+  backend/hgs/core/main.cpp backend/hgs/core/instance.cpp backend/hgs/core/hgs.cpp
+```
+
+### Бюджет времени и seed (замеры 2026-11-23)
+
+| Вход | Задач/проходов | 1 с vs 10 с | Итог |
+|---|---|---|---|
+| tiny (exact-бенчмарк) | 5–9 | зазор 0% уже при 0.2 с | 40/40 оптимум |
+| demo | 64 | результаты идентичны | 1 с достаточно |
+| city (81k рёбер) | 52 | результаты идентичны | 1 с достаточно |
+| synthetic m300 | 300 | 3 с заметно лучше 1 с | для 300+ держать 5–10 с |
+
+Политика: дефолт остаётся **10 с** (запас для больших графов). Для входов
+до ~100 задач достаточно `--hgs-time-limit 1…2`. Multi-seed портфель не
+нужен: latency одинакова у seed 1/2/3, различаются только deadhead/makespan
+на ~0.2–0.4%; фиксированный seed сохраняет воспроизводимость.
+
+Замеры: `backend/hgs/tests/benchmark.py` (exact/greedy) и
+`backend/shiftplan/bench_engines.py` (HGS/SWGI на одном входе).
+
 ## 8. Тесты
 
 ```bat
