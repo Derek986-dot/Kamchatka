@@ -276,7 +276,8 @@ def run_demo(map_path, out_dir, *, start="2026-11-23", days=3, seed=7,
             protocol = store.create(day["shift_id"], snapshot=snapshot,
                                     analysis_id=analysis["analysis_id"],
                                     summary=analysis["metrics"],
-                                    events=analysis["events"], author="demo")
+                                    events=analysis["events"],
+                                    observations=observations, author="demo")
             protocol = _review_events(store, protocol)
             protocol = store.close_protocol(protocol["protocol_id"],
                                             version=protocol["version"],

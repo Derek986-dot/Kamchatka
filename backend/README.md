@@ -169,6 +169,26 @@ python xlsx_io.py import ../../data/examples/demo_input.xlsx ../../data/examples
 Вход: GPS CSV, trackers CSV, snapshot store.  
 Выход: SQLite + JSON-отчёт/события/профиль.
 
+### Операторский цикл разбора и калибровки
+
+```bat
+python -m shiftplan.analytics.workflow queue --db analytics.sqlite --shift zone/2026-11-23
+python -m shiftplan.analytics.workflow review --db analytics.sqlite --event E-0001-late ^
+  --protocol-version 1 --status confirmed --reason traffic --author operator1
+python -m shiftplan.analytics.workflow close --db analytics.sqlite --shift zone/2026-11-23 --author operator1
+python -m shiftplan.analytics.workflow candidate --db analytics.sqlite --out candidate.json ^
+  --min-support 30 --min-shifts 3 --author analyst
+python -m shiftplan.analytics.workflow approve --db analytics.sqlite --version CP-xxxx --author lead
+python -m shiftplan.analytics.workflow rollback --db analytics.sqlite --author lead
+python -m shiftplan.analytics.workflow apply --db analytics.sqlite --input next.json --output next2.json
+```
+
+Наблюдения сохраняются в протоколе смены; профили и решения — в SQLite
+(`calibration_profiles`, `calibration_decisions`, `calibration_state`).
+Полный сценарий и поля оператора: `docs/legacy/OPERATOR_WORKFLOW.md`.
+Покрытие смены (`planned/covered/missing/extra`, км) возвращает
+`compare_plan` в блоке `coverage`.
+
 ## 7. HGS
 
 ```bat
