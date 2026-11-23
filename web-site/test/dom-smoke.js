@@ -120,13 +120,6 @@ ok(byId["tlBox"].innerHTML.indexOf("tl-row") >= 0, "таймлайны отри�
 ok(byId["tlBox"].innerHTML.indexOf("overtime") >= 0, "переработка видна в таймлайне (makespan > конца смены)");
 ok(Object.keys(SP.app.map.items).length > 100, "карта: добавлено " + Object.keys(SP.app.map.items).length + " объектов маршрутов");
 
-// сдвиг демо-времени усиливает переработку
-byId["demoShift"].value = "120";
-byId["demoShift"].fire("input");
-ok(byId["shiftInfo"].textContent.indexOf("+120 мин") >= 0, "демо-сдвиг +120 мин применён");
-byId["demoShift"].value = "0";
-byId["demoShift"].fire("input");
-
 // выбор машины и маршрутный лист
 SP.plan.state.selectedVehicle = "П-01";
 SP.plan.render();

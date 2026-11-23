@@ -195,13 +195,13 @@ window.SP = window.SP || {};
     var plan = SP.plan.getPlan();
     if (plan) {
       map.addItem("windrows", { type: "MultiLineString", coordinates: plan.windrows.map(function (w) { return w.geometry.coordinates; }) },
-        { stroke: "#7dd3fc", width: 2, opacity: 0.35 });
+        { stroke: "#7dd3fc", width: 4, opacity: 0.72 });
       // план выбранной машины — пунктиром
       if (A.selectedVehicle) {
         var v = plan.vehicles.find(function (x) { return x.id === A.selectedVehicle; });
         if (v) map.addItem("plan:" + v.id,
           { type: "MultiLineString", coordinates: v.timeline.filter(function (s) { return s.geometry && s.geometry.type === "LineString"; }).map(function (s) { return s.geometry.coordinates; }) },
-          { stroke: SP.vehicleColor(v.id, v.class), width: 2, dash: "5 4", opacity: 0.5 });
+          { stroke: SP.vehicleColor(v.id, v.class), width: 4, dash: "8 5", opacity: 0.85 });
       }
     }
     // факт — по машинам
@@ -220,7 +220,7 @@ window.SP = window.SP || {};
       // Полную фактическую линию показываем после выбора конкретной машины.
       if (A.selectedVehicle === vid && lines.length)
         map.addItem("gps:" + vid, { type: "MultiLineString", coordinates: lines },
-          { stroke: planV ? SP.vehicleColor(vid, planV.class) : "#dc2626", width: 2.5, dash: "1 5", opacity: 0.9 });
+          { stroke: planV ? SP.vehicleColor(vid, planV.class) : "#dc2626", width: 4.5, opacity: 0.95 });
       if (byV[vid].length) {
         var last = byV[vid][byV[vid].length - 1];
         map.addItem("gps-last:" + vid,

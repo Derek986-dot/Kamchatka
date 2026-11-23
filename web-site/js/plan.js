@@ -176,7 +176,6 @@ window.SP = window.SP || {};
     /* Пользовательский вход отменяет демо-режим: иначе «Построить маршруты»
        молча подменял бы пользовательский вход встроенным демо-планом. */
     S.demo = false; S.demoShiftMin = 0;
-    $("demoShift").value = "0";
     if (S.planDemo) { S.plan = null; S.planName = ""; S.planDemo = false; }
     S.selectedVehicle = null; S.selectedSeg = -1;
     renderAll();
@@ -215,11 +214,8 @@ window.SP = window.SP || {};
     }
     S.demo = true; S.demoShiftMin = 0; S.planDemo = !!withPlan;
     S.selectedVehicle = null; S.selectedSeg = -1;
-    $("demoShift").value = "0";
     renderAll();
-    showDiag(withPlan
-      ? "ДЕМО: заранее рассчитанный план для демовхода развёрнут. Время — секунды от начала условных суток; сдвигом времени ниже можно увидеть переработку."
-      : "ДЕМО: загружен штатный демовход (граф + машины). Нажмите «Построить маршруты», чтобы развернуть заранее рассчитанный план.", "ok");
+    showDiag(withPlan ? "Демо-план загружен." : "Демо-вход загружен.", "ok");
   }
 
   function buildRoutes() {
@@ -392,11 +388,11 @@ window.SP = window.SP || {};
       v.timeline.forEach(function (seg, i) {
         var id = "seg:" + v.id + ":" + i;
         var opts;
-        if (seg.kind === "travel") opts = { stroke: col, width: 2.5, opacity: 0.55 };
-        else if (seg.kind === "work") opts = { stroke: col, width: 5 };
-        else if (seg.kind === "wait") opts = { stroke: "#6b7280", width: 4, dash: "2 4" };
-        else if (seg.kind === "load") opts = { stroke: "#ea580c", width: 6 };
-        else opts = { stroke: "#92400e", width: 6 };
+        if (seg.kind === "travel") opts = { stroke: col, width: 4.5, opacity: 0.82 };
+        else if (seg.kind === "work") opts = { stroke: col, width: 7 };
+        else if (seg.kind === "wait") opts = { stroke: "#6b7280", width: 5, dash: "5 5" };
+        else if (seg.kind === "load") opts = { stroke: "#ea580c", width: 7 };
+        else opts = { stroke: "#92400e", width: 7 };
         if (eff(seg.end_s) > shiftEndS() + 0.5) opts.dash = "8 4";
         map.addItem(id, seg.geometry, opts);
       });
@@ -597,10 +593,6 @@ window.SP = window.SP || {};
       $("btnDemoInput").addEventListener("click", function () { loadDemo(false); });
       $("btnDemoPlan").addEventListener("click", function () { loadDemo(true); });
       $("btnBuild").addEventListener("click", buildRoutes);
-      $("demoShift").addEventListener("input", function () {
-        S.demoShiftMin = +$("demoShift").value || 0;
-        if (S.demo) { renderAll(); }
-      });
       $("btnFit").addEventListener("click", function () { SP.app.map.fit(); });
       $("btnZoomIn").addEventListener("click", function () { SP.app.map.zoomBy(1.4); });
       $("btnZoomOut").addEventListener("click", function () { SP.app.map.zoomBy(1 / 1.4); });

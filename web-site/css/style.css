@@ -167,6 +167,8 @@ input[type="text"], input[type="date"], input[type="time"], select, textarea { b
 .legend { color:#60676d; }
 .msg.ok { background:#eef8ef; border-color:#b8ddbd; } .msg.err { background:#fff0f0; border-color:#e2b1b1; } .msg.warn { background:#fff8df; border-color:#ead487; }
 .kpi { background:#fff; border-color:var(--line); } .tl-label { background:#f1f0ec; } .tl-label:hover,.tl-track { background:#e9e7e1; }
+.tl-row.active .tl-track { outline:2px solid #d7ac00; border-radius:4px; }
+.seg:hover { outline:1px solid #202124; }
 .sheet-wrap,.note { border-color:var(--line); } table.sheet th,table.sheet td { border-color:#eeeae2; } table.sheet thead th { background:#f1f0ec; }
 .note { background:#fff; color:var(--ink); }
 table.sheet tbody tr:hover { background:#faf6df; }

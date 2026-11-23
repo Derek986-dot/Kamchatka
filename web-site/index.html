@@ -45,19 +45,7 @@
         Сюда импортируются <code>input.json</code> (граф + машины) и готовый <code>plan.json</code> — вместе или по отдельности.
         Форматы — CONTRACT.md §1 и §3. Время — секунды от начала условных суток.
       </details>
-      <h3>Диагностика</h3>
       <div id="diagBox"></div>
-      <h3>Демо-время</h3>
-      <div class="row">
-        <label>Сдвиг операций, мин (0–240)<br>
-          <input type="range" id="demoShift" min="0" max="240" step="15" value="0">
-        </label>
-      </div>
-      <p class="muted">Для демо-плана операции показываются от «Начала» смены, а границей
-        переработки служит «Конец» (смена может идти через полночь: 22:00–06:00);
-        ползунок дополнительно сдвигает операции вперёд. Импортированный план показывается
-        по его собственному времени — расхождение с настройками смены подсвечивается
-        в диагностике с подсказкой, как пересчитать план.</p>
     </aside>
     <main class="content">
       <div class="map-head">
@@ -71,7 +59,7 @@
       <div class="map-wrap" id="mapSlot-plan"><svg id="map"></svg></div>
       <div id="legendBox" class="legend"></div>
       <div id="planMsg" class="msg"></div>
-      <h3>Таймлайны машин</h3>
+      <h3>Машины</h3>
       <div id="tlBox"></div>
       <div id="segDetails"></div>
       <div id="sheetBox"></div>
