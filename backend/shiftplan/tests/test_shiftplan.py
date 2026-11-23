@@ -35,7 +35,9 @@ def problem():
 
 @pytest.fixture(scope="module")
 def plan(problem):
-    return build_plan(problem)
+    # Инварианты плана не зависят от движка: без HGS используем SWGI,
+    # чтобы прогон был зелёным «из коробки».
+    return build_plan(problem, engine="swgi")
 
 
 # ---------------------------------------------------------------- model/routing
@@ -248,11 +250,13 @@ def test_timeline_geometry_and_bounds(plan):
             assert len(flat) == 2 and all(isinstance(x, float) for x in flat)
 
 
-def test_sample_output_matches(plan, problem):
-    """Закоммиченный пример out/plan.json соответствует текущему входу
+@pytest.mark.requires_hgs
+def test_sample_output_matches(problem, hgs_binary):
+    """Закоммиченный пример out/plan.json соответствует текущему HGS-входу
     (тот же объём и число событий) -- защита от рассинхрона."""
     if not os.path.exists(PLAN):
         pytest.skip("out/plan.json ещё не создан")
+    plan = build_plan(problem, engine="hgs", hgs_binary=hgs_binary)
     with open(PLAN, encoding="utf-8") as f:
         saved = json.load(f)
     assert saved["metrics"]["total"]["windrow_volume_m3"] == \

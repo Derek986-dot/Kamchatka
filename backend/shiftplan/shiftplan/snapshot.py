@@ -33,6 +33,7 @@ from datetime import datetime, timedelta, timezone
 from .plows import OBJECTIVE_WEIGHTS
 from .hgs_plows import (DEFAULT_SEED, DEFAULT_TIME_LIMIT_S,
                         resolve_hgs_binary)
+from .timeutil import parse_iso8601
 
 SNAPSHOT_SCHEMA = "shiftplan-snapshot/1"
 STORE_SCHEMA = "shiftplan-snapshot-store/1"
@@ -127,8 +128,8 @@ def _parse_utc(value, field):
             f"meta.{field} должен быть строкой ISO 8601 с UTC-смещением "
             f"(например \"2026-11-23T00:00:00+12:00\"), получено: {value!r}")
     try:
-        dt = datetime.fromisoformat(value.strip())
-    except ValueError:
+        dt = parse_iso8601(value)
+    except (TypeError, ValueError):
         dt = None
     if dt is None or dt.tzinfo is None:
         raise SnapshotError(

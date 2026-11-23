@@ -46,6 +46,8 @@ import os
 import sqlite3
 from datetime import datetime, timezone
 
+from ..timeutil import parse_iso8601
+
 SCHEMA_VERSION = "shiftplan-analytics/1"
 
 REQUIRED_HEADERS = ("tracker_id", "timestamp", "lat", "lon")
@@ -77,8 +79,8 @@ def parse_timestamp(value):
     if not isinstance(value, str) or not value.strip():
         raise ValueError("пустая метка времени")
     try:
-        dt = datetime.fromisoformat(value.strip())
-    except ValueError:
+        dt = parse_iso8601(value)
+    except (TypeError, ValueError):
         raise ValueError(f"не ISO 8601: {value!r}") from None
     if dt.tzinfo is None:
         raise ValueError(f"нет UTC-смещения: {value!r}")

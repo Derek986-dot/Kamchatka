@@ -1,4 +1,4 @@
-from analytics.demo import _observation_rows
+from shiftplan.simulator.demo import _observation_rows
 
 
 def test_demo_observations_require_explicit_blade_signal():

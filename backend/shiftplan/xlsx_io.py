@@ -33,6 +33,10 @@ def export(inp_path, xlsx_path):
     ws.append(["clearance_m", meta.get("clearance_m", 0.5)])
     for prio, w in sorted(meta.get("priority_weights", {}).items()):
         ws.append([f"priority_weight_{prio}", float(w)])
+    profile = meta.get("calibration_profile")
+    if profile:
+        ws.append(["calibration_profile_json",
+                   json.dumps(profile, sort_keys=True, ensure_ascii=False)])
 
     ws = wb.create_sheet("nodes")
     ws.append(["id", "lon", "lat"])
@@ -124,6 +128,13 @@ def import_xlsx(xlsx_path, json_path):
     for k, v in meta_rows.items():
         if k.startswith("priority_weight_") and v is not None:
             data["meta"]["priority_weights"][k.split("_")[-1]] = float(v)
+    profile_raw = meta_rows.get("calibration_profile_json")
+    if profile_raw:
+        try:
+            data["meta"]["calibration_profile"] = json.loads(profile_raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"meta.calibration_profile_json не JSON: {exc}") from None
 
     data["nodes"] = [{"id": int(r["id"]), "lon": float(r["lon"]),
                       "lat": float(r["lat"])} for r in _rows(wb["nodes"])]

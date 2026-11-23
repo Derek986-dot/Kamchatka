@@ -193,6 +193,7 @@ def test_snapshot_engine_swgi(tmp_path, swgi_plan):
     assert engine["time_profile"] == {"deterministic": True}
 
 
+@pytest.mark.requires_hgs
 def test_snapshot_engine_hgs_build_seed_limit(tmp_path):
     """Реальный HGS: build ID -- хэш бинарника, seed и лимит из параметров."""
     binary = _binary_or_skip()
@@ -397,6 +398,7 @@ def test_cli_snapshot_from_xlsx_swgi(tmp_path):
             "loads", "vehicles", "metrics"} <= set(plan)
 
 
+@pytest.mark.requires_hgs
 def test_cli_snapshot_from_xlsx_hgs(tmp_path):
     """Приёмка: реальный HGS на Excel-входе, один снимок со всеми машинами."""
     _binary_or_skip()

@@ -50,3 +50,6 @@ build/
 # Локальные рабочие файлы (приватные ссылки/пути, не публикуются)
 /AGENTS.md
 /CLAUDE.md
+
+# Python packaging metadata
+*.egg-info/

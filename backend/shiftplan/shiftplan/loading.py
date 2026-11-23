@@ -63,6 +63,7 @@ def simulate_loading(problem, routers, windrows):
     for t in problem.trucks:
         trucks.append({
             "veh": t, "id": t["id"], "avail_s": float(t["shift_start_s"]),
+            "shift_end": float(t.get("shift_end_s", shift_end)),
             "node": t["start_node"], "timeline": [],
             "router": routers[t["id"]],
         })
@@ -104,23 +105,35 @@ def simulate_loading(problem, routers, windrows):
         while w["remaining_m3"] > EPS and loader_avail < shift_end - EPS:
             best = None
             for tr in sorted(trucks, key=lambda x: x["id"]):
+                truck_end = float(tr["shift_end"])
+                if truck_end <= EPS or tr["avail_s"] >= truck_end - EPS:
+                    continue
                 tt, tpath, tedge_ids = tr["router"].travel_path(tr["node"],
                                                                 w["node"])
                 if tt is None:
                     continue
                 arrive_tr = tr["avail_s"] + tt
+                amount = min(w["remaining_m3"],
+                             float(tr["veh"]["capacity_m3"]))
+                start = max(loader_avail, arrive_tr)
+                if start >= shift_end - EPS or start >= truck_end - EPS:
+                    continue
+                td, dpath, dedge_ids = tr["router"].travel_path(w["node"],
+                                                                dump_node)
+                td = td if td is not None else 0.0
+                # Смена самосвала: рейс должен целиком уложиться до shift_end_s
+                if start + amount / rate + td + unload_s > truck_end + EPS:
+                    continue
                 key = (arrive_tr, tr["id"])
                 if best is None or key < best[0]:
-                    best = (key, tr, tt, tpath)
+                    best = (key, tr, tt, tpath, tedge_ids, td, dpath, dedge_ids)
             if best is None:
-                w["leftover_reason"] = "ни один самосвал не достигает вала"
+                w["leftover_reason"] = (
+                    "ни один самосвал не успевает до конца смены")
                 break
-            _, tr, tt, tpath = best
+            (_, tr, tt, tpath, tedge_ids, td, dpath, dedge_ids) = best
             arrive_tr = tr["avail_s"] + tt
             start = max(loader_avail, arrive_tr)
-            if start >= shift_end - EPS:
-                # успеть не успеем: хвост не пишем, вал уйдёт в остатки
-                break
             if tt > EPS:
                 tr["timeline"].append({"kind": "travel",
                                        "start_s": tr["avail_s"],
@@ -155,8 +168,6 @@ def simulate_loading(problem, routers, windrows):
             w["loaded_m3"] += amount
             loader_avail = end
             # самосвал везёт на полигон и освобождается после разгрузки
-            td, dpath, dedge_ids = tr["router"].travel_path(w["node"], dump_node)
-            td = td if td is not None else 0.0
             arr_dump = end + td
             if td > EPS:
                 tr["timeline"].append({"kind": "travel", "start_s": end,

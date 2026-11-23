@@ -27,26 +27,26 @@ def compare_plan(matched, snapshot_store, *, profile=None):
     if not versions: raise ValueError("snapshot has no versions")
     # Keep version identity per observation: a later reissue must not rewrite
     # the assignment that was effective when an earlier passage occurred.
-    all_steps = [s for v in versions for s in v.get("steps", []) if s.get("type") == "work"]
-    by_edge = {}
-    for s in all_steps: by_edge.setdefault(s["edge_ids"][0], []).append(s)
+    # Assignment identity is (plan_version_id, step_id): ordinal step IDs are
+    # reused across reissues, so a bare step_id may belong to another edge in
+    # a later version (F-11 / ALG-07).
     used = set(); events = []; observed = []
     for stop in matched.get("stops", []):
         events.append({"event_id": "E-STOP-" + str(stop.get("fragment_id")), "type": "stop", "confidence": 1.0, "interval": {"start_utc": stop.get("start_utc"), "end_utc": stop.get("end_utc")}, "vehicle_id": stop.get("vehicle_id"), "plan_step_ids": [], "gps_fragment_ids": [stop.get("fragment_id")], "point_refs": stop.get("point_refs", []), "consequence": {"duration_s": stop.get("duration_s")}, "source": "gps_match", "review": {"state": "open", "reason": None}})
     for p in passages:
         observed.append(dict(p))
         active = _active_version(snapshot_store, p.get("entry_utc"))
-        active_ids = {s["step_id"] for s in active.get("steps", [])}
+        active_id = active.get("plan_version_id")
         # Resolve against the actual active version steps. Reissued plans may
         # reuse ordinal step IDs, so filtering a cross-version index is unsafe.
-        candidates = [s for s in active.get("steps", []) if s.get("type") == "work" and p.get("edge_id") in s.get("edge_ids", []) and s["step_id"] not in used and (not p.get("vehicle_id") or s.get("vehicle_id") == p.get("vehicle_id"))]
+        candidates = [s for s in active.get("steps", []) if s.get("type") == "work" and p.get("edge_id") in s.get("edge_ids", []) and (active_id, s["step_id"]) not in used and (not p.get("vehicle_id") or s.get("vehicle_id") == p.get("vehicle_id"))]
         eligible = p.get("confidence", 0) >= float(profile.get("min_confidence", .55)) and not p.get("ambiguous")
         if candidates and eligible:
             # nearest planned time, while respecting direction and active version.
             pe = _dt(p["entry_utc"])
             candidates.sort(key=lambda s: abs((pe - _dt(s["start_utc"])).total_seconds()))
             s = candidates[0]
-            used.add(s["step_id"])
+            used.add((active_id, s["step_id"]))
             delay = (_dt(p["entry_utc"]) - _dt(s["start_utc"])).total_seconds()
             if delay >= float(profile.get("late_s", 180)):
                 events.append(_event("late", p, s, consequence={"delay_s": delay}))
@@ -57,10 +57,12 @@ def compare_plan(matched, snapshot_store, *, profile=None):
             events.append(_event("deviation", p, None, consequence={"edge_id": p.get("edge_id")}))
     # Missing is only safe when all fragments covering the planned interval are present.
     completeness = _completeness(matched, profile)
-    steps = [s for s in _active_version(snapshot_store).get("steps", []) if s.get("type") == "work"]
+    latest = _active_version(snapshot_store)
+    latest_id = latest.get("plan_version_id")
+    steps = [s for s in latest.get("steps", []) if s.get("type") == "work"]
     if completeness >= float(profile.get("missing_completeness", .8)) and not matched.get("gaps"):
         for s in steps:
-            if s["step_id"] not in used:
+            if (latest_id, s["step_id"]) not in used:
                 events.append(_event("missing_pass", None, s, consequence={"reason": "no_observed_passage"}))
     elif steps:
         events.append({"event_id": "E-INSUFFICIENT-001", "type": "insufficient_data", "confidence": round(completeness, 4), "interval": {"start_utc": None, "end_utc": None}, "gps_fragment_ids": [f.get("fragment_id") for f in matched.get("fragments", [])]})

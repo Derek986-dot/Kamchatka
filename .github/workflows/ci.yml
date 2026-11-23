@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main, "algorithm/*", "integration/*"]
+    branches: [main, algorithm, "algorithm/*", "integration/*"]
   pull_request:
 
 jobs:
@@ -70,7 +70,7 @@ jobs:
           echo "SHIFTPLAN_HGS=$(cygpath -w "$PWD/$BIN" 2>/dev/null || echo "$PWD/$BIN")" >> "$GITHUB_ENV"
 
       - name: Install python deps
-        run: pip install pytest openpyxl
+        run: pip install -e "backend/shiftplan[test]"
 
       - name: pytest (HGS is the default engine)
         working-directory: backend/shiftplan
@@ -82,6 +82,24 @@ jobs:
           python -m shiftplan.cli ../../data/examples/input.json out/plan.json
           python -m shiftplan.cli ../../data/examples/demo_input.xlsx out/plan_xlsx.json
           python -c "import json;a=json.load(open('out/plan.json',encoding='utf-8'));b=json.load(open('out/plan_xlsx.json',encoding='utf-8'));assert a['metrics']['total']==b['metrics']['total'];print('metrics match:',a['metrics']['total'])"
+
+  python-compat:
+    name: python ${{ matrix.python }} (no HGS)
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: pip install -e "backend/shiftplan[test]"
+      - name: pytest without HGS
+        working-directory: backend/shiftplan
+        run: python -m pytest tests -q -m "not requires_hgs"
 
   web:
     name: frontend checks
@@ -109,7 +127,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install python deps
-        run: pip install pytest openpyxl
+        run: pip install -e "backend/shiftplan[test]"
       - name: Adapter smoke
         run: |
           python backend/city_map.py data/maps/graph_city_data.js \

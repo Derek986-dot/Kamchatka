@@ -51,6 +51,29 @@ def test_authorized_reissue_uses_effective_version():
     assert all(e.get("vehicle_id") != "car-a" for e in result["events"])
 
 
+def test_reissue_reused_ordinal_does_not_hide_new_assignment():
+    """Одинаковый ordinal step_id в разных версиях не «закрывает» новую
+    задачу: ключ использования — (plan_version_id, step_id)."""
+    v1 = {"plan_version_id": "pv-1",
+          "effective_from_utc": "2026-11-23T00:00:00Z",
+          "steps": [step("П-01/S003", "П-01", "e1",
+                         "2026-11-23T00:30:00Z")]}
+    v2 = {"plan_version_id": "pv-2",
+          "effective_from_utc": "2026-11-23T01:00:00Z",
+          "steps": [step("П-01/S003", "П-01", "e2",
+                         "2026-11-23T01:30:00Z")]}
+    passages = [passage("П-01", "e1", "2026-11-23T00:30:10Z"),
+                passage("П-01", "e2", "2026-11-23T01:30:10Z")]
+    result = compare_plan(
+        {"observed_passages": passages,
+         "fragments": [{"point_count": 4}], "gaps": []},
+        {"versions": [v1, v2]})
+    assert result["metrics"]["assigned_passes"] == 2
+    assert not any(e["type"] == "missing_pass" for e in result["events"])
+    # оба прохода сопоставлены своим версиям, ни один не стал deviation
+    assert not any(e["type"] == "deviation" for e in result["events"])
+
+
 def test_gap_keeps_missing_pass_unknown():
     result = compare_plan({"observed_passages": [], "fragments": [{"point_count": 2}], "gaps": [{"duration_s": 90}]}, store([step("s1", "car-a", "e1")]))
     assert any(e["type"] == "insufficient_data" for e in result["events"])

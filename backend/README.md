@@ -7,8 +7,9 @@ backend/
 │   └── README.md
 ├── shiftplan/           Python-конвейер
 │   ├── shiftplan/       пакет: model/router/plows/hgs_plows/loading/plan/snapshot
-│   │   └── analytics/   GPS import/match/compare/protocol/calibration/web
-│   ├── analytics/       генератор смен (simulate.py) и демо (demo.py)
+│   │   ├── analytics/   GPS import/match/compare/protocol/calibration/web
+│   │   └── simulator/   генератор смен (simulate.py) и демо (demo.py)
+│   ├── analytics/       тонкие обёртки совместимости на shiftplan.simulator
 │   ├── tests/
 │   ├── xlsx_io.py
 │   └── make_input.py
@@ -16,10 +17,11 @@ backend/
 └── hgs/                 C++17 HGS: core/ + tests/
 ```
 
-Python: **3.11+** рекомендуется (3.12 проверено). На 3.10 есть дефект с
-`datetime.fromisoformat("...Z")` — см. F-04 в `docs/PROJECT_ANALYSIS.md`.
+Python: **3.10+** (3.12 проверено). Суффикс `...Z` разбирается единым
+`shiftplan.timeutil.parse_iso8601` (ALG-04).
 
 Зависимости: `pytest`, `openpyxl` для Excel/тестов; сам конвейер — stdlib-only.
+Установка: `pip install -e ".[test,excel]"` из `backend/shiftplan`.
 HGS — внешний бинарник.
 
 ## 1. Точки входа
@@ -29,8 +31,9 @@ HGS — внешний бинарник.
 | `python backend/api/server.py` | корень | HTTP | HTTP + статика |
 | `python -m shiftplan.cli IN OUT` | `backend/shiftplan` | `input.json` / `.xlsx` | `plan.json` |
 | `python backend/city_map.py GRAPH SCENARIO OUT` | корень | graph + scenario | `input.json` |
-| `python -m analytics.simulate --map IN --out DIR` | `backend/shiftplan` | `input.json` | synthetic days |
-| `python -m analytics.demo --map IN --out DIR` | `backend/shiftplan` | `input.json` | `demo_report.json` |
+| `python -m shiftplan.simulator --map IN --out DIR` | `backend/shiftplan` | `input.json` | synthetic days |
+| `python -m shiftplan.simulator.demo --map IN --out DIR` | `backend/shiftplan` | `input.json` | `demo_report.json` |
+| `python -m analytics.simulate` / `analytics.demo` | `backend/shiftplan` | то же | старые имена-обёртки |
 | `python -m shiftplan.analytics.cli import ...` | `backend/shiftplan` | GPS CSV | SQLite/report |
 | `python -m shiftplan.analytics.web --db ...` | `backend/shiftplan` | SQLite | HTTP dashboard |
 | `python xlsx_io.py export/import` | `backend/shiftplan` | JSON/XLSX | XLSX/JSON |

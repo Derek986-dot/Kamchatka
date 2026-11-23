@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <limits>
 #include <numeric>
+#include <stdexcept>
 
 namespace hgs {
 namespace {
@@ -895,6 +896,11 @@ struct Solver {
 } // namespace
 
 Result solve(const Instance& in) {
+    // A non-positive budget used to return empty routes with status "ok";
+    // fail loudly instead (F-20 / ALG-09).
+    if (!(in.par.timeLimit > 0.0)) {
+        throw std::invalid_argument("time_limit_s must be > 0");
+    }
     Model m(in);
     Solver s(m);
     s.run();
