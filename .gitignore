@@ -1,58 +1,132 @@
-# Основные папки и данные среды
-.obsidian/
-/Без названия.base
+# ============================================================
+# Снегоплан — правила игнорирования
+# Правки применять во всех ветках (algorithm/main/map/web).
+# ============================================================
+
+# --- Секреты и локальные конфиги ---------------------------------
 .env
 .env.*
 !.env.example
 !.env.*.example
 *.pem
 *.key
-node_modules/
-.venv/
+*.p12
+*.pfx
+secrets/
+credentials*.json
+/opencode.json
+
+# --- ОС и проводник ---------------------------------------------
+.DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.directory
+$RECYCLE.BIN/
+
+# --- Редакторы и IDE --------------------------------------------
+.vscode/
+.idea/
+*.iml
+*.swp
+*.swo
+*~
+*.orig
+*.rej
+
+# --- Python ------------------------------------------------------
 __pycache__/
 *.py[cod]
+*.pyo
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.tox/
+.venv/
+venv/
+env/
+.python-version
+*.egg-info/
+*.egg
 dist/
 build/
+pip-wheel-metadata/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
 
-# Бинарники C++
+# --- Node / frontend ---------------------------------------------
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.npm/
+.eslintcache
+.parcel-cache/
+coverage/
+
+# --- C++ / CMake / HGS -------------------------------------------
 *.o
 *.obj
 *.exe
 *.dll
 *.so
+*.so.*
 *.dylib
 *.lib
 *.a
 *.pdb
 *.ilk
 *.exp
+*.gcda
+*.gcno
+*.profraw
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+install_manifest.txt
+compile_commands.json
+.ninja_deps
+.ninja_log
+*.ninja
+cmake-build-*/
 
-# Логи и временное
+# --- Логи и архивы -----------------------------------------------
 *.log
 /logs/
 /cloud_work.zip
 
-# Временные и сырые данные
-# ����� ������� � ��������� �����
-/backend/hgs/tmp/
-/backend/hgs/tests/data/
-/backend/hgs/tests/report.md
-/backend/shiftplan/out/
-/backend/shiftplan/.pytest_cache/
+# --- Временные и производные данные ------------------------------
+*.tmp
+*.bak
+*.sqlite
+*.sqlite3
+*.db
 /data/examples/imported.json
 /data/examples/*.tmp
 /mapdata/data/raw/
 
-# Экспорт старого PR
+# --- Локальные артефакты прогонов (city/demo/bench) --------------
+/out/
+/backend/shiftplan/out/
+/backend/shiftplan/analytics.sqlite
+/backend/shiftplan/.pytest_cache/
+/backend/hgs/core/build/
+/backend/hgs/tmp/
+/backend/hgs/tests/data/
+/backend/hgs/tests/report.md
+
+# --- Материалы старого PR ----------------------------------------
 /team_05/
 
-# Локальные рабочие файлы (приватные ссылки/пути, не публикуются)
+# --- Локальные рабочие файлы агентов (ссылки/пути) ---------------
 /AGENTS.md
 /CLAUDE.md
+.claude/settings.local.json
 
-# Python packaging metadata
-*.egg-info/
-
-# локальные артефакты прогонов (city/demo/bench)
-/out/
+# --- Obsidian ----------------------------------------------------
+.obsidian/
+/Без названия.base
