@@ -105,7 +105,11 @@ def resolve_hgs_binary(path=None):
 
 
 def travel_matrix(problem, router):
-    """Полная матрица времён (сек) по всем узлам; недостижимо -> -1."""
+    """Полная матрица времён (сек) по всем узлам; недостижимо -> -1.
+
+    O(N) Dijkstra по полному графу; оставлена для малых графов и отладки.
+    Штатный адаптер использует компактную матрицу (см. build_hgs_instance).
+    """
     nodes = sorted(problem.nodes)
     idx = {n: i for i, n in enumerate(nodes)}
     n = len(nodes)
@@ -119,14 +123,39 @@ def travel_matrix(problem, router):
     return nodes, matrix
 
 
-def _plow_can_serve(problem, routers, plow, edge):
-    """Габарит + достижимость плеч старт->ребро->финиш (без sentinel)."""
-    if not problem.fits(plow["width_m"], edge):
-        return False
-    router = routers[plow["id"]]
-    t1, _ = router.travel(plow["start_node"], edge["from_node"])
-    t2, _ = router.travel(edge["to_node"], plow["end_node"])
-    return t1 is not None and t2 is not None
+def compact_travel_matrix(router, sources, targets):
+    """Компактная матрица времён по объединённому множеству узлов.
+
+    sources/targets — подмножества итоговых индексов узлов (node ids).
+    Поиск — по полному графу router: один Dijkstra с остановкой после
+    достижения всех целей (router.one_to_many) на каждый источник вместо
+    запуска на каждую пару. Возвращает (nodes, matrix): nodes — отсортированные
+    node ids (строки матрицы/столбцы), недостижимое плечо = -1.
+    """
+    nodes = sorted(set(sources) | set(targets))
+    idx = {n: i for i, n in enumerate(nodes)}
+    n = len(nodes)
+    matrix = [[-1.0] * n for _ in range(n)]
+    for i, node in enumerate(nodes):
+        matrix[i][i] = 0.0
+    for src in sources:
+        times = router.one_to_many(src, targets)
+        row = idx[src]
+        for dst, t in times.items():
+            matrix[row][idx[dst]] = float(t)
+    return nodes, matrix
+
+
+def _plow_reach_sets(router, plow):
+    """Достижимость для sentinel-защиты: вперёд от старта и назад к финишу.
+
+    Два обхода на плуг вместо двух Dijkstra на каждую задачу: задача
+    обслуживается, только если from_node в прямой достижимости от старта,
+    а to_node в обратной достижимости от финиша (эквивалентно тому, что оба
+    плеча router.travel не None: веса неотрицательны).
+    """
+    return (router.reachable_from(plow["start_node"]),
+            router.reachable_to(plow["end_node"]))
 
 
 def build_hgs_instance(problem, routers, tasks):
@@ -137,16 +166,25 @@ def build_hgs_instance(problem, routers, tasks):
     список PlowTask (только задачи с >= 1 допустимым плугом; остальные
     вызывающий код отправляет в unreachable), svc_by_tid — service_time
     по классам, task_meta — [(edge, pass_idx, eff_width)].
-    """
-    node_ids = sorted(problem.nodes)
-    node_index = {nid: i for i, nid in enumerate(node_ids)}
 
-    classes = {}
-    for plow in sorted(problem.plows, key=lambda p: p["id"]):
-        ids, matrix = travel_matrix(problem, routers[plow["id"]])
-        if ids != node_ids:  # pragma: no cover - защита от рассинхрона
-            raise AssertionError("travel_matrix вернула не тот порядок узлов")
-        classes[plow["id"]] = {"matrix": matrix}
+    Матрица времён компактная: индексы — общий упорядоченный набор для всех
+    классов (все старты и финиши плугов плюс начала и концы валидных задач);
+    матрицы классов отличаются только временами (свой Router у каждого плуга),
+    но одинаковы по узлам. Каждая строка считается одним Dijkstra по полному
+    графу с остановкой после достижения нужных целей (router.one_to_many, та
+    же логика времени, что в router.travel).
+    Достижимость плеч для фильтра совместимости — один прямой обход от старта
+    и один обратный от финиша на плуг (_plow_reach_sets).
+    """
+    reach = {}
+    for plow in problem.plows:
+        reach[plow["id"]] = _plow_reach_sets(routers[plow["id"]], plow)
+
+    def can_serve(plow, edge):
+        if not problem.fits(plow["width_m"], edge):
+            return False
+        fwd, bwd = reach[plow["id"]]
+        return edge["from_node"] in fwd and edge["to_node"] in bwd
 
     hgs_tasks = []
     svc_by_tid = []
@@ -157,7 +195,7 @@ def build_hgs_instance(problem, routers, tasks):
             # декомпозиция консервативна: отвал должен покрывать eff_width
             if float(plow["blade_width_m"]) < eff_width - BLADE_EPS:
                 continue
-            if not _plow_can_serve(problem, routers, plow, edge):
+            if not can_serve(plow, edge):
                 continue
             t = float(edge["length_m"]) / problem.work_speed_ms(plow, edge)
             svc[plow["id"]] = round(t, 6)
@@ -167,6 +205,29 @@ def build_hgs_instance(problem, routers, tasks):
         hgs_tasks.append(task)
         svc_by_tid.append(svc)
         task_meta.append((edge, pass_idx, eff_width))
+
+    # компактные матрицы: общий для всех классов набор узлов (все старты и
+    # финиши плугов + концы задач как строки, начала задач + финиши как
+    # столбцы), чтобы матрицы классов были согласованы по индексам даже при
+    # разных базах вне фронта работ; поиск по полному графу router, один
+    # Dijkstra (router.one_to_many) на каждый нужный источник
+    row_nodes = {p["start_node"] for p in problem.plows}
+    row_nodes |= {t.end_node for t in hgs_tasks}
+    col_nodes = {p["end_node"] for p in problem.plows}
+    col_nodes |= {t.start_node for t in hgs_tasks}
+    classes = {}
+    matrix_nodes = None
+    for plow in sorted(problem.plows, key=lambda p: p["id"]):
+        router = routers[plow["id"]]
+        nodes, matrix = compact_travel_matrix(router, row_nodes, col_nodes)
+        if matrix_nodes is None:
+            matrix_nodes = nodes
+        elif nodes != matrix_nodes:  # pragma: no cover - множества одинаковы
+            raise AssertionError("компактные матрицы классов разошлись по узлам")
+        classes[plow["id"]] = {"matrix": matrix}
+
+    node_ids = matrix_nodes
+    node_index = {nid: i for i, nid in enumerate(node_ids)}
 
     hgs_task_list = []
     for tid, task in enumerate(hgs_tasks):

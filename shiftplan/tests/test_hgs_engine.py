@@ -6,7 +6,9 @@
 ошибку при пропавшем бинарнике; реальный subprocess; декомпозицию по ширине
 для разных отвалов; покрытие каждой задачи ровно один раз; сохранение
 недостижимых рёбер; загрузку строго после готовности вала; пост-валидацию
-результата HGS (подделанный выход -> явная ошибка, без отката).
+результата HGS (подделанный выход -> явная ошибка, без отката); общий набор
+матричных индексов при разных базах плугов вне фронта работ; выбор минимальной
+параллельной дуги в Router.legs (согласованность с travel).
 """
 import copy
 import json
@@ -20,7 +22,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
 from shiftplan.model import Problem  # noqa: E402
-from shiftplan.router import build_routers  # noqa: E402
+from shiftplan.router import Router, build_routers  # noqa: E402
 from shiftplan.plows import build_tasks  # noqa: E402
 from shiftplan.plan import build_plan  # noqa: E402
 from shiftplan.hgs_plows import (  # noqa: E402
@@ -261,6 +263,134 @@ def test_hgs_plan_general_invariants(hgs_plan):
         m = hgs_plan["metrics"]["plows"][plow["id"]]
         assert m["return_s"] <= plow["shift_end_s"] + 1.0
         assert m["overtime_s"] <= 1.0
+
+
+# ------------------------------------------- общий индексный набор при разных базах
+def _remote_bases_problem():
+    """Фронт работ 2-3-4; базы плугов 0 и 1 вне фронта (не концы ни одной задачи)."""
+    nodes = [{"id": i, "lon": 158.0 + 0.001 * i, "lat": 53.0}
+             for i in range(5)]
+    edges = []
+    for a, b, eid in ((2, 3, "W1"), (3, 4, "W2")):
+        for frm, to, suffix in ((a, b, ""), (b, a, "r")):
+            edges.append({"id": eid + suffix, "from_node": frm, "to_node": to,
+                          "length_m": 100.0, "width_m": 3.0, "snow_cm": 4.0,
+                          "slope_pct": 0.0, "priority": 3, "required": True})
+    for a, b, eid in ((0, 2, "C0"), (1, 2, "C1"), (4, 0, "B0"), (4, 1, "B1")):
+        # соединители и выезды на базы не входят во фронт работ
+        for frm, to, suffix in ((a, b, ""), (b, a, "r")):
+            edges.append({"id": eid + suffix, "from_node": frm, "to_node": to,
+                          "length_m": 50.0, "width_m": 6.0, "snow_cm": 4.0,
+                          "slope_pct": 0.0, "priority": 3, "required": False})
+    data = {
+        "meta": {"name": "remote-bases", "priority_weights": {"3": 1.0},
+                 "clearance_m": 0.5},
+        "nodes": nodes,
+        "edges": edges,
+        "dump": {"node": 0, "unload_s": 60.0},
+        "vehicles": {
+            "plows": [
+                {"id": "П-01", "blade_width_m": 3.0, "width_m": 2.5,
+                 "v_work_kmh": 15.0, "v_empty_kmh": 60.0, "snow_ref_cm": 4.0,
+                 "start_node": 0, "end_node": 0,
+                 "shift_start_s": 0.0, "shift_end_s": 28800.0},
+                {"id": "П-02", "blade_width_m": 3.0, "width_m": 2.5,
+                 "v_work_kmh": 15.0, "v_empty_kmh": 60.0, "snow_ref_cm": 4.0,
+                 "start_node": 1, "end_node": 1,
+                 "shift_start_s": 0.0, "shift_end_s": 28800.0},
+            ],
+            "loaders": [{"id": "Погр-1", "bucket_m3": 2.0, "cycle_s": 60.0,
+                         "width_m": 2.0, "v_empty_kmh": 40.0,
+                         "base_node": 0, "shift_start_s": 0.0,
+                         "shift_end_s": 28800.0}],
+            "trucks": [{"id": "С-01", "capacity_m3": 10.0, "width_m": 2.5,
+                        "v_empty_kmh": 40.0, "start_node": 0,
+                        "shift_start_s": 0.0, "shift_end_s": 28800.0}],
+        },
+    }
+    return Problem(data)
+
+
+def test_build_instance_shared_index_set_remote_bases():
+    """Разные базы плугов вне фронта: матрицы всех классов на общих индексах.
+
+    Регрессия: раньше каждый класс включал только свою базу, наборы узлов
+    различались и падал AssertionError «матрицы классов разошлись по узлам».
+    """
+    problem = _remote_bases_problem()
+    routers = build_routers(problem)
+    tasks, unreachable = build_tasks(problem)
+    assert not unreachable
+    instance, hgs_tasks, svc_by_tid, _meta = build_hgs_instance(
+        problem, routers, tasks)
+    # фронт работ -- только узлы 2/3/4, базы 0 и 1 нигде не концы задач
+    task_nodes = set()
+    for t in hgs_tasks:
+        task_nodes.add(t.start_node)
+        task_nodes.add(t.end_node)
+    assert task_nodes == {2, 3, 4}
+    assert {0, 1}.isdisjoint(task_nodes)
+    # общий упорядоченный набор: старты + финиши + концы задач (0..4)
+    assert instance["n_nodes"] == 5
+    veh = {v["id"]: v for v in instance["vehicles"]}
+    assert 0 <= veh["П-01"]["start_node"] < 5
+    assert 0 <= veh["П-02"]["start_node"] < 5
+    assert veh["П-01"]["start_node"] != veh["П-02"]["start_node"]
+    for cls in instance["classes"].values():
+        matrix = cls["matrix"]
+        assert len(matrix) == 5
+        assert all(len(row) == 5 for row in matrix)
+        for i, row in enumerate(matrix):
+            assert row[i] == 0.0  # диагональ: узел до себя
+    # каждая задача имеет плечо от обеих баз (достижимость сохранена)
+    for svc in svc_by_tid:
+        assert set(svc) == {"П-01", "П-02"}
+
+
+def test_remote_bases_real_hgs_run():
+    """Реальный HGS при разных базах вне фронта: всё покрыто, unreachable пуст."""
+    _binary_or_skip()
+    problem = _remote_bases_problem()
+    routers = build_routers(problem)
+    tasks, unreachable = build_tasks(problem)
+    result = plan_plows_hgs(problem, routers, tasks, unreachable,
+                            time_limit_s=5)
+    assert sum(len(r["route"]) for r in result.values()) == len(tasks)
+    assert not unreachable
+
+
+# ------------------------------------------------------- параллельные дуги: legs == travel
+def test_legs_picks_min_time_parallel_arc():
+    """Параллельные дуги 0->1 (SLOW 400 м идёт первой в списке, FAST 100 м):
+    travel идёт по FAST, legs обязан вернуть ту же дугу, а не первую в списке."""
+    nodes = [{"id": i, "lon": 158.0 + 0.001 * i, "lat": 53.0}
+             for i in range(3)]
+    edges = [
+        {"id": "SLOW", "from_node": 0, "to_node": 1, "length_m": 400.0,
+         "width_m": 6.0, "snow_cm": 4.0, "slope_pct": 0.0, "priority": 3},
+        {"id": "FAST", "from_node": 0, "to_node": 1, "length_m": 100.0,
+         "width_m": 6.0, "snow_cm": 4.0, "slope_pct": 0.0, "priority": 3},
+        {"id": "OUT", "from_node": 1, "to_node": 2, "length_m": 100.0,
+         "width_m": 6.0, "snow_cm": 4.0, "slope_pct": 0.0, "priority": 3},
+    ]
+    data = {
+        "meta": {"name": "parallel-arcs", "priority_weights": {"3": 1.0},
+                 "clearance_m": 0.5},
+        "nodes": nodes,
+        "edges": edges,
+        "dump": {"node": 0, "unload_s": 60.0},
+        "vehicles": {"plows": [], "loaders": [], "trucks": []},
+    }
+    problem = Problem(data)
+    router = Router(problem, 2.0, 10.0)  # 10 м/с
+    t, path = router.travel(0, 2)
+    assert path == [0, 1, 2]
+    assert t == pytest.approx(20.0)  # только FAST (100 м) + OUT (100 м)
+    legs = router.legs(path)
+    assert [leg[2] for leg in legs] == ["FAST", "OUT"]
+    assert [leg[1] for leg in legs] == pytest.approx([10.0, 10.0])
+    # согласованность legs с travel: сумма времён дуг == время пути
+    assert sum(leg[1] for leg in legs) == pytest.approx(t)
 
 
 # ------------------------------------------------------------- пост-валидация результата

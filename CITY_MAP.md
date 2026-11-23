@@ -30,7 +30,7 @@ python city_map.py graph_city_data.js examples/city_map_scenario_smoke.json out.
 
 Узловые ссылки сценария — id узлов графа (строки или числа). Семантика ширин
 направлений, отбора required и общих полос — в docstring `city_map.py` и в
-`CONTRACT.md` §7.
+`CONTRACT.md` §8.
 
 Пример сценария: `examples/city_map_scenario_smoke.json` (микрозона в центре,
 bbox-отбор, 2 плуга / 1 погрузчик / 2 самосвала, снег 8 см).

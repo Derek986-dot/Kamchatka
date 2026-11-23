@@ -62,17 +62,100 @@ class Router:
         t, path, _edges = self.travel_path(src, dst)
         return t, path
 
+    def reachable_from(self, src):
+        """Множество узлов, достижимых из src (по дугам, доступным машине)."""
+        dist = {src: 0.0}
+        pq = [(0.0, src)]
+        while pq:
+            d, u = heapq.heappop(pq)
+            if d > dist.get(u, float("inf")) + 1e-12:
+                continue
+            for v, t, _eid in self.adj.get(u, []):
+                nd = d + t + self.delay_at(v)
+                if nd < dist.get(v, float("inf")) - 1e-12:
+                    dist[v] = nd
+                    heapq.heappush(pq, (nd, v))
+        return set(dist)
+
+    def reachable_to(self, dst):
+        """Множество узлов, из которых достижим dst (обход по обращённым дугам).
+
+        Задержка светофора относится к въезду в узел головы дуги, поэтому в
+        обращённом графе она добавляется к весу дуги заранее (при релаксации
+        из головы). Для чистой достижимости это эквивалентно.
+        """
+        radj = {}
+        for u, arcs in self.adj.items():
+            for v, t, _eid in arcs:
+                radj.setdefault(v, []).append((u, t + self.delay_at(v)))
+        dist = {dst: 0.0}
+        pq = [(0.0, dst)]
+        while pq:
+            d, u = heapq.heappop(pq)
+            if d > dist.get(u, float("inf")) + 1e-12:
+                continue
+            for v, t in radj.get(u, []):
+                nd = d + t
+                if nd < dist.get(v, float("inf")) - 1e-12:
+                    dist[v] = nd
+                    heapq.heappush(pq, (nd, v))
+        return set(dist)
+
+    def one_to_many(self, src, targets):
+        """Времена от src до каждого из targets одним Dijkstra.
+
+        Та же логика времени, что в travel (задержка при въезде в узел),
+        с остановкой после достижения всех целей. Возвращает
+        {target: время_с} только для достижимых целей (src -> 0.0).
+        """
+        targets = set(targets)
+        res = {}
+        if src in targets:
+            res[src] = 0.0
+            targets.discard(src)
+        if not targets:
+            return res
+        dist = {src: 0.0}
+        pq = [(0.0, src)]
+        while pq and targets:
+            d, u = heapq.heappop(pq)
+            if d > dist.get(u, float("inf")) + 1e-12:
+                continue
+            if u in targets:
+                res[u] = d
+                targets.discard(u)
+                if not targets:
+                    break
+            for v, t, _eid in self.adj.get(u, []):
+                nd = d + t + self.delay_at(v)
+                if nd < dist.get(v, float("inf")) - 1e-12:
+                    dist[v] = nd
+                    heapq.heappush(pq, (nd, v))
+        return res
+
     def path_geometry(self, path):
         return [self.problem.node_lonlat(n) for n in path]
 
     def legs(self, path):
-        """Разбивка пути на рёбра: [(to_node, time_s, edge_id)] по порядку."""
+        """Разбивка пути на рёбра: [(to_node, time_s, edge_id)] по порядку.
+
+        Параллельные дуги (несколько рёбер u -> v): выбирается дуга с
+        минимальным временем — та же, что попадает в путь в travel (Dijkstra
+        релаксирует дугу только при улучшении, поэтому в путь попадает
+        минимальная по времени дуга пары; при равном времени — первая по
+        порядку adjacency). До исправления бралось ребро по порядку списка,
+        и при параллельной более медленной дуге legs расходился с travel.
+        """
         out = []
         for u, v in zip(path, path[1:]):
+            best = None
             for w, t, eid in self.adj.get(u, []):
-                if w == v:
-                    out.append((v, t + self.delay_at(v), eid))
-                    break
+                if w != v:
+                    continue
+                if best is None or t < best[1] - 1e-12:
+                    best = (w, t, eid)
+            if best is not None:
+                out.append((v, best[1] + self.delay_at(v), best[2]))
         return out
 
 
