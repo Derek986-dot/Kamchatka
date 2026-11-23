@@ -1,0 +1,198 @@
+# backend/ — алгоритм и HTTP-ручки
+
+```text
+backend/
+├── api/
+│   ├── server.py        HTTP API + раздача frontend/data (stdlib)
+│   └── README.md
+├── shiftplan/           Python-конвейер
+│   ├── shiftplan/       пакет: model/router/plows/hgs_plows/loading/plan/snapshot
+│   │   └── analytics/   GPS import/match/compare/protocol/calibration/web
+│   ├── analytics/       генератор смен (simulate.py) и демо (demo.py)
+│   ├── tests/
+│   ├── xlsx_io.py
+│   └── make_input.py
+├── city_map.py          «граф города + сценарий» -> input.json
+└── hgs/                 C++17 HGS: core/ + tests/
+```
+
+Python: **3.11+** рекомендуется (3.12 проверено). На 3.10 есть дефект с
+`datetime.fromisoformat("...Z")` — см. F-04 в `docs/PROJECT_ANALYSIS.md`.
+
+Зависимости: `pytest`, `openpyxl` для Excel/тестов; сам конвейер — stdlib-only.
+HGS — внешний бинарник.
+
+## 1. Точки входа
+
+| Команда | cwd | Вход | Выход |
+|---|---|---|---|
+| `python backend/api/server.py` | корень | HTTP | HTTP + статика |
+| `python -m shiftplan.cli IN OUT` | `backend/shiftplan` | `input.json` / `.xlsx` | `plan.json` |
+| `python backend/city_map.py GRAPH SCENARIO OUT` | корень | graph + scenario | `input.json` |
+| `python -m analytics.simulate --map IN --out DIR` | `backend/shiftplan` | `input.json` | synthetic days |
+| `python -m analytics.demo --map IN --out DIR` | `backend/shiftplan` | `input.json` | `demo_report.json` |
+| `python -m shiftplan.analytics.cli import ...` | `backend/shiftplan` | GPS CSV | SQLite/report |
+| `python -m shiftplan.analytics.web --db ...` | `backend/shiftplan` | SQLite | HTTP dashboard |
+| `python xlsx_io.py export/import` | `backend/shiftplan` | JSON/XLSX | XLSX/JSON |
+| `python -m shiftplan.cli --snapshot PATH` | `backend/shiftplan` | `input.json` | plan + snapshot |
+
+## 2. Конвейер: вход -> выход
+
+### 2.1 `input.json` -> `plan.json`
+
+Вход (подробно в `data/README.md`):
+
+```text
+meta{nodes, edges, traffic_lights, load_points, dump, vehicles}
+```
+
+Ключевые типы:
+
+| Поле | Тип |
+|---|---|
+| `meta.priority_weights` | object<string, number> |
+| `nodes[].id` | int |
+| `edges[].id` | string |
+| `edges[].from_node/to_node` | int |
+| `edges[].length_m/width_m/snow_cm/slope_pct` | number |
+| `edges[].priority` | int |
+| `edges[].required` | bool |
+| `vehicles.plows/loaders/trucks` | array<object> |
+
+Выход `plan.json` (подробно `docs/legacy/CONTRACT.md` §3):
+
+```text
+meta, unreachable[], road_events[], windrows[], leftovers[], loads[],
+vehicles[{id,class,timeline[]}], metrics{objective_weights, plows{}, total{}}
+```
+
+Типы верхнего уровня:
+
+| Поле | Тип |
+|---|---|
+| `unreachable[]` | array<{edge_id: string, reason: string}> |
+| `road_events[]` | array<{edge_id, pass:int, priority:int, cleared_at_s:number, windrow_id, status}> |
+| `windrows[]` | array<{id, edge_id, pass:int, priority:int, ready_s, volume_m3, loaded_m3, leftover_m3, geometry:LineString}> |
+| `loads[]` | array<{event_id, windrow_id, edge_id, loader_id, truck_id, start_s, end_s, volume_m3}> |
+| `leftovers[]` | array<{windrow_id, edge_id, volume_m3, reason}> |
+| `vehicles[]` | array<{id:string, class:"plow"\|"loader"\|"truck", timeline:array}> |
+| `metrics.total` | object с `windrows/loads/loaded_m3/leftover_m3/unreachable/makespan_s` |
+
+`timeline[]`: `{kind:"travel"|"work"|"wait"|"load"|"dump", start_s:number,
+end_s:number, geometry:Point|LineString, ...}`.
+
+### 2.2 Движки
+
+- `--engine swgi` (или `engine=swgi` в API) — без HGS, детерминированно.
+- `--engine hgs` (по умолчанию в CLI) — бинарник ищется:
+  `--hgs PATH` -> `SHIFTPLAN_HGS` -> `PATH` ->
+  `backend/hgs/core/build/hgs[.exe]`.
+- Нет бинарника -> понятная ошибка, без stub/fallback.
+
+### 2.3 Snapshot
+
+`--snapshot PATH` пишет `shiftplan-snapshot-store/1`:
+`zone`, `graph{version,nodes,edges}`, `versions[]` (`plan_version_id`, `steps[]`,
+`assignments[]`, `engine`, `time`, `vehicles`). Требует
+`meta.scale_start_utc` во входе.
+
+## 3. City-адаптер
+
+`backend/city_map.py` — канонический (умеет `window.GRAPH_DATA=`):
+
+```bat
+python backend/city_map.py data/maps/graph_city_data.js ^
+  data/examples/city_map_scenario_smoke.json out/input_city.json ^
+  --snow-cm 8 --diag out/diag_city.json
+```
+
+Вход:
+
+| Аргумент | Тип | Описание |
+|---|---|---|
+| `graph` | JSON/JS | `nodes[{id,lon,lat}]`, `edges[{id,u,v,...}]` |
+| `scenario` | JSON | `meta/vehicles/dump/load_points/traffic_lights/required` |
+| `--snow-cm` | number | перекрывает `meta.snow_cm` |
+| `--bbox` | `minlon,minlat,maxlon,maxlat` | отбор required |
+| `--edges-file` | txt | id рёбер по одному на строку |
+| `--diag` | path | JSON-диагностика |
+
+Выход: `input.json` по контракту §1 + `diagnostics`
+(`width`, `shared_pairs`, `dropped_zero_length`, `required_selected`).
+
+Пакетная копия `shiftplan/city_map.py` пока остаётся для тестов, но не умеет
+JS-обёртку (F-02/F-06). Для продукта используйте `backend/city_map.py`.
+
+## 4. HTTP API
+
+```bat
+python backend/api/server.py --port 8080 --engine swgi
+```
+
+| Метод | Путь | Назначение |
+|---|---|---|
+| GET | `/api/health` | статус, движки, HGS |
+| GET | `/api/maps` | список карт |
+| GET | `/api/maps/{name}` | карта (`?summary=1` — счётчики) |
+| GET | `/api/examples` | список примеров |
+| GET | `/api/examples/{name}` | пример |
+| POST | `/api/plan` | `{input\|input_path, engine, options}` -> `plan.json` |
+| POST | `/api/city/adapt` | graph+scenario -> `input.json` |
+
+Полный контракт и примеры: `docs/API.md`.
+
+## 5. Excel
+
+```bat
+cd backend/shiftplan
+python xlsx_io.py export ../../data/examples/input.json ../../data/examples/demo_input.xlsx
+python xlsx_io.py import ../../data/examples/demo_input.xlsx ../../data/examples/imported.json
+```
+
+Схема листов: `data/README.md`. `calibration_profile` и `geometry` пока не
+переносятся (F-07/F-09).
+
+## 6. Аналитика
+
+- `shiftplan/analytics/gps.py` — CSV -> SQLite (`raw_files`, `gps_points`,
+  `tracker_bindings`, `imports`), идемпотентность по
+  `(shift_id, config_hash, sha256)`.
+- `match.py` — GPS -> направленные рёбра (сейчас `O(points × edges)`, F-10).
+- `compare.py` — события `late/missing_pass/deviation/stop` против snapshot.
+- `protocol.py` — версии протокола, review с optimistic locking.
+- `calibration.py` — fit/approve/rollback профиля.
+- `web.py` — локальный dashboard (пилот).
+
+Вход: GPS CSV, trackers CSV, snapshot store.  
+Выход: SQLite + JSON-отчёт/события/профиль.
+
+## 7. HGS
+
+```bat
+cmake -S backend/hgs/core -B backend/hgs/core/build -DCMAKE_BUILD_TYPE=Release
+cmake --build backend/hgs/core/build --config Release
+```
+
+CLI: `backend/hgs/core/build/hgs.exe input.json output.json` (`-` = stdin/stdout).
+Контракт: `backend/hgs/SPEC.md`. Python-адаптер: `shiftplan/hgs_plows.py`.
+
+## 8. Тесты
+
+```bat
+cd backend/shiftplan
+python -m pytest tests -q
+```
+
+Без собранного HGS: 66 passed, 9 skipped, 1 failed, 14 errors (F-03).
+С HGS ожидается 89 passed + 1 skip. HGS harness:
+
+```bat
+python backend/hgs/tests/run_tests.py --quick --hgs backend/hgs/core/build/hgs.exe
+```
+
+## 9. Границы ответственности
+
+- Backend не рендерит карту и не хранит UI-состояние.
+- Backend не читает `localStorage` и не знает про браузер.
+- `data/` — только чтение; результаты — в `out/`/ответе API.
+- API не является публичным сервисом: локальный пилот без auth.

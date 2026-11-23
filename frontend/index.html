@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Снегоплан — диспетчерская панель</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">❄ Снегоплан <span class="muted">· диспетчерская панель</span></div>
+  <div class="head-right">
+    <span id="apiStatus" class="muted">backend: проверка…</span>
+    <a class="btn small" href="city-map.html">Карта города</a>
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="plan">Планирование</button>
+      <button class="tab-btn" data-tab="analytics">Анализ</button>
+    </nav>
+  </div>
+</header>
+
+<!-- ===================== ПЛАНИРОВАНИЕ ===================== -->
+<section id="tab-plan" class="tab-page active">
+  <div class="layout">
+    <aside class="side">
+      <h3>Смена и данные</h3>
+      <div class="row">
+        <label>Дата смены<br><input type="date" id="plShiftDate"></label>
+        <label>Начало<br><input type="time" id="plStart" value="00:00"></label>
+        <label>Конец<br><input type="time" id="plEnd" value="08:00"></label>
+      </div>
+      <div class="row btns">
+        <button class="btn" id="btnDemoInput">Загрузить демовход</button>
+        <button class="btn primary" id="btnDemoPlan">Демо: вход + план</button>
+      </div>
+      <div class="row btns">
+        <label class="btn file">Импорт входа (input.json)<input type="file" id="fileInput" accept=".json,application/json" hidden></label>
+        <label class="btn file">Импорт плана (plan.json)<input type="file" id="filePlan" accept=".json,application/json" hidden></label>
+      </div>
+      <div class="row btns">
+        <button class="btn primary" id="btnBuild">Построить маршруты</button>
+      </div>
+      <details class="hint"><summary>Форматы и запуск</summary>
+        Интерфейс не считает маршруты сам: план строит штатный
+        конвейер <code>shiftplan</code> (HGS по умолчанию, <code>--engine swgi</code> — без зависимостей):
+        <code>python -m shiftplan.cli input.json out/plan.json</code>.
+        Excel-вход (.xlsx) тоже считается конвейером: <code>python -m shiftplan.cli demo_input.xlsx out/plan.json</code>.
+        Браузерный разбор XLSX не реализован — схема листов в CONTRACT.md §2, конвертация — через <code>xlsx_io.py</code>.
+        Сюда импортируются <code>input.json</code> (граф + машины) и готовый <code>plan.json</code> — вместе или по отдельности.
+        Форматы — CONTRACT.md §1 и §3. Время — секунды от начала условных суток.
+      </details>
+      <div id="diagBox"></div>
+    </aside>
+    <main class="content">
+      <div class="map-head">
+        <span id="shiftInfo" class="muted"></span>
+        <span class="map-tools">
+          <button class="btn small" id="btnZoomOut">−</button>
+          <button class="btn small" id="btnZoomIn">+</button>
+          <button class="btn small" id="btnFit">Подогнать</button>
+        </span>
+      </div>
+      <div class="map-wrap" id="mapSlot-plan"><svg id="map"></svg></div>
+      <div id="legendBox" class="legend"></div>
+      <div id="planMsg" class="msg"></div>
+      <h3>Машины</h3>
+      <div id="tlBox"></div>
+      <div id="segDetails"></div>
+      <div id="sheetBox"></div>
+    </main>
+  </div>
+</section>
+
+<!-- ===================== АНАЛИЗ ===================== -->
+<section id="tab-analytics" class="tab-page">
+  <div class="layout">
+    <aside class="side">
+      <h3>Факт (GPS)</h3>
+      <div class="row">
+        <label>Дата смены<br><input type="date" id="anShiftDate"></label>
+      </div>
+      <div class="row btns">
+        <label class="btn file">Импорт GPS (CSV/JSON)<input type="file" id="fileGps" accept=".csv,.json,text/csv,application/json" hidden></label>
+        <button class="btn" id="btnDemoGps">Демотреки (план vs факт)</button>
+      </div>
+      <details class="hint"><summary>Формат импорта GPS</summary>
+        CSV с заголовком — колонки машина
+        (<code>id|vehicle|tracker</code>), время (<code>time|ts|datetime</code>, ISO или ЧЧ:ММ:СС),
+        <code>lat</code>, <code>lon</code>; разделитель «;» или «,». JSON — массив объектов с теми же
+        полями, <code>{points:[…]}</code> или <code>{tracks:[{vehicle, points:[…]}]}</code>.
+        Координаты WGS84. При ошибке импорта текущий набор точек сохраняется.
+      </details>
+      <h3>Выбор</h3>
+      <div class="row">
+        <label>Интервал от (ЧЧ:ММ)<br><input type="text" id="anFrom" placeholder="08:00"></label>
+        <label>до<br><input type="text" id="anTo" placeholder="09:00"></label>
+      </div>
+      <p class="muted">Машина выбирается кликом по строке в таймлайне ниже; интервал и машина выделяются на карте и таймлайне.</p>
+      <div id="anDiag"></div>
+      <h3>Причины (справочник)</h3>
+      <div id="reasonsList"></div>
+      <h3>Пометка оператора</h3>
+      <div class="form">
+        <label>Машина<br><select id="ntVehicle"></select></label>
+        <div class="row">
+          <label>От (ЧЧ:ММ)<br><input type="text" id="ntFrom" placeholder="08:14"></label>
+          <label>До<br><input type="text" id="ntTo" placeholder="08:28"></label>
+        </div>
+        <div class="row">
+          <label>Уровень<br><select id="ntLevel"></select></label>
+          <label>Причина<br><select id="ntReason"></select></label>
+        </div>
+        <label>Комментарий<br><textarea id="ntComment" rows="2" placeholder="Например: перекрытие подтверждено по журналу диспетчера"></textarea></label>
+        <div class="row btns">
+          <button class="btn primary" id="btnNoteAdd">Сохранить пометку</button>
+          <button class="btn" id="btnNoteDemo" title="Сохранить как демонстрационную">Сохранить как ДЕМО</button>
+        </div>
+        <p class="muted">Пометки хранятся в localStorage браузера по смене (план + дата) и не покидают этот ПК.</p>
+      </div>
+      <div id="notesList"></div>
+    </aside>
+    <main class="content">
+      <div class="map-head">
+        <span id="anInfo" class="muted"></span>
+        <span class="map-tools">
+          <button class="btn small" id="btnZoomOut2">−</button>
+          <button class="btn small" id="btnZoomIn2">+</button>
+          <button class="btn small" id="btnFit2">Подогнать</button>
+        </span>
+      </div>
+      <div class="map-wrap" id="mapSlot-analytics"></div>
+      <div class="legend">
+        <span class="lg"><i style="background:#dc2626"></i>факт (GPS)</span>
+        <span class="lg"><i class="dash"></i>план выбранной машины</span>
+        <span class="lg"><i style="background:#7dd3fc"></i>валы</span>
+      </div>
+      <div id="anMsg" class="msg"></div>
+      <h3>Таймлайн GPS</h3>
+      <div id="anTl"></div>
+    </main>
+  </div>
+</section>
+
+<script src="js/util.js"></script>
+<script src="js/gps.js"></script>
+<script src="js/data-demo.js"></script>
+<script src="js/map.js"></script>
+<script src="js/api.js"></script>
+<script src="js/plan.js"></script>
+<script src="js/analytics.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

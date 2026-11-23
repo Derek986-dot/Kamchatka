@@ -1,0 +1,16 @@
+# Единые правила для текста/бинарников.
+* text=auto
+
+# Большой городской граф не конвертируем и не диффим построчно.
+data/maps/graph_city_data.js -text
+
+# Бинарные артефакты.
+*.xlsx binary
+*.xls  binary
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.pdf  binary
+*.exe  binary
+*.dll  binary

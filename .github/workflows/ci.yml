@@ -1,0 +1,120 @@
+name: ci
+
+on:
+  push:
+    branches: [main, "algorithm/*", "integration/*"]
+  pull_request:
+
+jobs:
+  hgs:
+    name: HGS core (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build hgs binary
+        shell: bash
+        run: |
+          set -e
+          mkdir -p backend/hgs/core/build
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cmake -S backend/hgs/core -B backend/hgs/core/build -DCMAKE_BUILD_TYPE=Release
+            cmake --build backend/hgs/core/build --config Release
+            BIN="$PWD/backend/hgs/core/build/Release/hgs.exe"
+            [ -f "$BIN" ] || BIN="$PWD/backend/hgs/core/build/hgs.exe"
+          else
+            c++ -O2 -std=c++17 -o backend/hgs/core/build/hgs \
+              backend/hgs/core/main.cpp backend/hgs/core/instance.cpp backend/hgs/core/hgs.cpp
+            BIN="$PWD/backend/hgs/core/build/hgs"
+          fi
+          echo "HGS_BIN=$(cygpath -w "$BIN" 2>/dev/null || echo "$BIN")" >> "$GITHUB_ENV"
+          "$BIN" --help 2>/dev/null || true
+
+      - name: Upload hgs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hgs-${{ matrix.os }}
+          path: backend/hgs/core/build/**/hgs*
+          if-no-files-found: error
+
+      - name: hgs core test harness (quick)
+        run: python backend/hgs/tests/run_tests.py --hgs "${{ env.HGS_BIN }}" --quick
+
+  shiftplan:
+    name: shiftplan end-to-end (${{ matrix.os }})
+    needs: hgs
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download hgs artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: hgs-${{ matrix.os }}
+          path: backend/hgs/core/build
+
+      - name: Prepare hgs binary
+        shell: bash
+        run: |
+          set -e
+          BIN=$(find backend/hgs/core/build -name 'hgs*' -type f | head -n1)
+          chmod +x "$BIN" || true
+          echo "SHIFTPLAN_HGS=$(cygpath -w "$PWD/$BIN" 2>/dev/null || echo "$PWD/$BIN")" >> "$GITHUB_ENV"
+
+      - name: Install python deps
+        run: pip install pytest openpyxl
+
+      - name: pytest (HGS is the default engine)
+        working-directory: backend/shiftplan
+        run: python -m pytest tests -q
+
+      - name: CLI end-to-end (JSON and Excel)
+        working-directory: backend/shiftplan
+        run: |
+          python -m shiftplan.cli ../../data/examples/input.json out/plan.json
+          python -m shiftplan.cli ../../data/examples/demo_input.xlsx out/plan_xlsx.json
+          python -c "import json;a=json.load(open('out/plan.json',encoding='utf-8'));b=json.load(open('out/plan_xlsx.json',encoding='utf-8'));assert a['metrics']['total']==b['metrics']['total'];print('metrics match:',a['metrics']['total'])"
+
+  web:
+    name: frontend checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Node checks
+        working-directory: frontend
+        run: |
+          node --check js/util.js
+          node --check js/gps.js
+          node --check js/map.js
+          node --check js/api.js
+          node --check js/plan.js
+          node --check js/analytics.js
+          node --check js/app.js
+          node test/smoke.js
+          node test/api-smoke.js
+          node test/dom-static.js
+          node test/dom-smoke.js
+
+  city:
+    name: city_map -> SWGI plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install python deps
+        run: pip install pytest openpyxl
+      - name: Adapter smoke
+        run: |
+          python backend/city_map.py data/maps/graph_city_data.js \
+            data/examples/city_map_scenario_smoke.json /tmp/input_city.json \
+            --diag /tmp/diag_city.json
+      - name: Plan smoke (no HGS required)
+        working-directory: backend/shiftplan
+        run: python -m shiftplan.cli /tmp/input_city.json /tmp/plan_city.json --engine swgi

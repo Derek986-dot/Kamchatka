@@ -1,0 +1,94 @@
+# Снегоплан — рабочая сборка
+
+Планирование смены снегоуборки, аналитика GPS и просмотр городского графа.
+
+Проект разложен на четыре зоны:
+
+| Папка | Что внутри | Кто читает |
+|---|---|---|
+| `data/` | карты, сценарии, примеры входов/выходов | backend, frontend, человек |
+| `backend/` | Python-конвейер, C++ HGS, city-адаптер, HTTP API | frontend, CLI |
+| `frontend/` | статический HTML/CSS/JS (диспетчерская + карта) | браузер |
+| `docs/` | архитектура, API, исторический анализ, продуктовый бэклог | человек/агент |
+
+Подробности: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
+[`docs/API.md`](docs/API.md), README каждой папки.
+
+Задачи команды — в [`docs/product/`](docs/product/README.md): бэклог по предметам
+**Карта / Алгоритм / Сайт**, roadmap M0…M7 и CSV для импорта в GitLab.
+
+## Быстрый старт (Windows / Linux)
+
+Нужен Python 3.11+ (рекомендуется 3.12; на 3.10 пока есть дефект с `...Z`, см.
+`docs/PROJECT_ANALYSIS.md` → F-04). HGS не обязателен: API по умолчанию считает
+детерминированным SWGI. Если в Windows алиас `python` не работает, используйте
+`py -3.12` вместо `python`.
+
+```bat
+:: 1. запустить backend + frontend на одном порту
+python backend/api/server.py --port 8080
+
+:: 2. открыть в браузере
+::    http://127.0.0.1:8080/
+```
+
+В интерфейсе:
+
+1. «Загрузить демовход» или «Импорт входа (input.json)»;
+2. «Построить маршруты» — фронтенд отправит вход в `POST /api/plan`, backend
+   вернёт `plan.json`, интерфейс отрисует таймлайны;
+3. «Анализ» — импорт GPS CSV/JSON (локально, без backend-ручки);
+4. «Карта города» — отдельный просмотрщик графа (`frontend/city-map.html`).
+
+## CLI без фронтенда
+
+```bat
+cd backend\shiftplan
+python -m shiftplan.cli ..\..\data\examples\input.json out\plan.json --engine swgi
+python -m shiftplan.cli ..\..\data\examples\demo_input.xlsx out\plan.json --engine swgi
+python -m pytest tests -q
+```
+
+HGS (если собран):
+
+```bat
+cd backend\shiftplan
+python -m shiftplan.cli ..\..\data\examples\input.json out\plan.json
+:: или явно: --hgs ..\hgs\core\build\hgs.exe
+```
+
+Сборка HGS:
+
+```bat
+cmake -S backend/hgs/core -B backend/hgs/core/build -DCMAKE_BUILD_TYPE=Release
+cmake --build backend/hgs/core/build --config Release
+```
+
+## City-адаптер
+
+```bat
+python backend/city_map.py data/maps/graph_city_data.js ^
+  data/examples/city_map_scenario_smoke.json out/input_city.json --diag out/diag.json
+```
+
+Затем обычный CLI или API. Поддерживается `graph_city_data.js` с обёрткой
+`window.GRAPH_DATA=...;` и чистый JSON.
+
+## Проверки
+
+```bat
+cd backend\shiftplan && python -m pytest tests -q
+cd ..\..\frontend && node test/smoke.js && node test/api-smoke.js && node test/dom-static.js && node test/dom-smoke.js
+```
+
+Без собранного HGS часть тестов skip/ожидаемо падает — это известный дефект
+`F-03` в `docs/PROJECT_ANALYSIS.md`; задачи на исправление — там же.
+
+## Ограничения текущей сборки
+
+- API — локальный пилот без auth; не выставлять в интернет.
+- В `data/` лежит большой городской граф (~52 МБ).
+- Excel пока не сохраняет `calibration_profile` (F-07).
+- City-пайплайн пока не выпускает snapshot без `meta.scale_start_utc` (F-05).
+- Старый анализ и подробный контракт данных — в `docs/PROJECT_ANALYSIS.md` и
+  `docs/legacy/`.
