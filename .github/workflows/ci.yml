@@ -1,0 +1,84 @@
+name: ci
+
+on:
+  push:
+    branches: [main, "algorithm/*"]
+  pull_request:
+
+jobs:
+  hgs:
+    name: HGS core (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build hgs binary
+        shell: bash
+        run: |
+          set -e
+          mkdir -p hgs/core/build
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cmake -S hgs/core -B hgs/core/build -DCMAKE_BUILD_TYPE=Release
+            cmake --build hgs/core/build --config Release
+            BIN="$PWD/hgs/core/build/Release/hgs.exe"
+            [ -f "$BIN" ] || BIN="$PWD/hgs/core/build/hgs.exe"
+          else
+            c++ -O2 -std=c++17 -o hgs/core/build/hgs \
+              hgs/core/main.cpp hgs/core/instance.cpp hgs/core/hgs.cpp
+            BIN="$PWD/hgs/core/build/hgs"
+          fi
+          echo "HGS_BIN=$(cygpath -w "$BIN" 2>/dev/null || echo "$BIN")" >> "$GITHUB_ENV"
+          "$BIN" --help 2>/dev/null || true
+
+      - name: Upload hgs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hgs-${{ matrix.os }}
+          path: hgs/core/build/**/hgs*
+          if-no-files-found: error
+
+      - name: hgs core test harness (quick)
+        run: python hgs/tests/run_tests.py --hgs "${{ env.HGS_BIN }}" --quick
+
+  shiftplan:
+    name: shiftplan end-to-end (${{ matrix.os }})
+    needs: hgs
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download hgs artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: hgs-${{ matrix.os }}
+          path: hgs/core/build
+
+      - name: Prepare hgs binary
+        shell: bash
+        run: |
+          set -e
+          BIN=$(find hgs/core/build -name 'hgs*' -type f | head -n1)
+          chmod +x "$BIN" || true
+          echo "SHIFTPLAN_HGS=$(cygpath -w "$PWD/$BIN" 2>/dev/null || echo "$PWD/$BIN")" >> "$GITHUB_ENV"
+
+      - name: Install python deps
+        run: pip install pytest openpyxl
+
+      - name: pytest (HGS is the default engine)
+        working-directory: shiftplan
+        run: python -m pytest tests -q
+
+      - name: CLI end-to-end (JSON and Excel)
+        working-directory: shiftplan
+        run: |
+          python -m shiftplan.cli input.json out/plan.json
+          python -m shiftplan.cli demo_input.xlsx out/plan_xlsx.json
+          python -c "import json;a=json.load(open('out/plan.json',encoding='utf-8'));b=json.load(open('out/plan_xlsx.json',encoding='utf-8'));assert a['metrics']['total']==b['metrics']['total'];print('metrics match:',a['metrics']['total'])"

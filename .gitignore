@@ -34,7 +34,11 @@ build/
 /cloud_work.zip
 
 # Временные и сырые данные
+# ����� ������� � ��������� �����
 /hgs/tmp/
+/hgs/tests/data/
+/hgs/tests/report.md
+/shiftplan/out/
 /mapdata/data/raw/
 
 # Экспорт старого PR

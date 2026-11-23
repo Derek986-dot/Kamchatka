@@ -2,18 +2,30 @@
 """Сборка итогового JSON плана: таймлайны машин, события дорог, метрики."""
 from .router import build_routers
 from .plows import build_tasks, plan_plows, OBJECTIVE_WEIGHTS
+from .hgs_plows import plan_plows_hgs
 from .loading import make_windrows, simulate_loading
 
-ALGORITHM_NOTE = (
-    "Плуги: SWGI (static weighted greedy insertion) -- детерминированная "
-    "эвристика: задачи (ребро, проход) в статическом порядке убывания веса "
-    "priority*length, вставка в позицию с минимальным приращением целевой "
-    "Σ w·completion + холостой + ожидание + переработка; tie-break лексикографический. "
-    "HGS не использован: реальный hgs.exe отсутствует (сборка только через "
-    "WSL/GitHub Actions), tests/stub_solver.py -- диагностический; модель HGS "
-    "не покрывает напрямую многопроходность по ширине и зависимость "
-    "'вал после прохода'. "
-    "Погрузка/вывоз: событийная симуляция, очередь валов по готовности "
+ALGORITHM_NOTE = {
+    "swgi": (
+        "Плуги: SWGI (static weighted greedy insertion) -- детерминированная "
+        "эвристика: задачи (ребро, проход) в статическом порядке убывания веса "
+        "priority*length, вставка в позицию с минимальным приращением целевой "
+        "Σ w·completion + холостой + ожидание + переработка; tie-break "
+        "лексикографический."
+    ),
+    "hgs": (
+        "Плуги: реальный HGS (C++17, гибридный генетический поиск, "
+        "hgs/SPEC.md) как внешний бинарник через subprocess; адаптер: класс "
+        "HGS на каждый плуг (свои матрицы времени Router и service_time), "
+        "консервативная декомпозиция по ширине (исполнитель допускается, "
+        "только если отвал >= eff_width - eps), sentinel-защита недостижимых "
+        "плеч и пост-валидация маршрутов (каждая задача ровно один раз, сверка "
+        "времён по Router)."
+    ),
+}
+
+LOADING_NOTE = (
+    " Погрузка/вывоз: событийная симуляция, очередь валов по готовности "
     "(при равенстве -- приоритет коридора, затем id), самосвалы выбираются по "
     "времени прибытия."
 )
@@ -42,10 +54,21 @@ def _r(x, nd=4):
     return round(float(x), nd)
 
 
-def build_plan(problem):
+def build_plan(problem, engine="hgs", hgs_binary=None,
+               hgs_time_limit_s=None, hgs_seed=None):
+    """engine: "hgs" (по умолчанию, реальный бинарник, см. hgs_plows) или
+    "swgi" (детерминированная эвристика, без внешних зависимостей)."""
+    if engine not in ("hgs", "swgi"):
+        raise ValueError(f"неизвестный движок: {engine!r} (допустимы hgs, swgi)")
     routers = build_routers(problem)
     tasks, unreachable = build_tasks(problem)
-    plow_result = plan_plows(problem, routers, tasks, unreachable)
+    if engine == "hgs":
+        plow_result = plan_plows_hgs(problem, routers, tasks, unreachable,
+                                     binary=hgs_binary,
+                                     time_limit_s=hgs_time_limit_s,
+                                     seed=hgs_seed)
+    else:
+        plow_result = plan_plows(problem, routers, tasks, unreachable)
     windrows, road_events = make_windrows(problem, plow_result)
     loads, loader_tl, trucks, leftovers = simulate_loading(problem, routers,
                                                            windrows)
@@ -115,7 +138,7 @@ def build_plan(problem):
             "input": problem.meta.get("name", "input"),
             "shift_s": [problem.plows[0]["shift_start_s"],
                         problem.plows[0]["shift_end_s"]],
-            "algorithm": ALGORITHM_NOTE,
+            "algorithm": ALGORITHM_NOTE[engine] + LOADING_NOTE,
             "dump": {"node": problem.dump["node"], "name": problem.dump["name"],
                      "polygon": problem.dump["polygon"]},
             "load_points": problem.load_points,
