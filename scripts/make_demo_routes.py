@@ -225,18 +225,28 @@ def reverse_way(way):
 
 
 def pick_chains(ways, count, per_route, coords):
+    """Цепочки улиц на плуг: одна улица — одному плугу.
+
+    Раньше ``used`` был локальным для цепочки, поэтому при нескольких плугах
+    одна и та же улица попадала в две цепочки и два плуга чистили её
+    одновременно. Если улиц меньше, чем плугов, повтор неизбежен — тогда
+    цепочка добирается из уже занятых (это явный, а не случайный дубль).
+    """
     chains = []
+    taken = set()
     for chain_index in range(count):
-        used = set()
-        first = ways[chain_index % len(ways)]
-        used.add(first["way_id"])
+        free = [way for way in ways if way["way_id"] not in taken]
+        pool = free or ways
+        first = pool[chain_index % len(pool)]
+        used = {first["way_id"]}
+        taken.add(first["way_id"])
         chain = [first]
         current = first["end"]
         for _ in range(per_route - 1):
             best = None
             best_distance = float("inf")
             for way in ways:
-                if way["way_id"] in used:
+                if way["way_id"] in used or way["way_id"] in taken:
                     continue
                 for candidate in (way, reverse_way(way)):
                     distance = meters_between(coords[current], coords[candidate["start"]])
@@ -245,6 +255,7 @@ def pick_chains(ways, count, per_route, coords):
             if not best:
                 break
             used.add(best["way_id"])
+            taken.add(best["way_id"])
             chain.append(best)
             current = best["end"]
         chains.append(chain)
