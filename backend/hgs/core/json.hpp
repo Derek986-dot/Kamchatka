@@ -28,6 +28,9 @@ struct Value {
     bool isString() const { return type == String; }
     bool isArray() const { return type == Array; }
     bool isObject() const { return type == Object; }
+    // Numeric arrays live in `nums`; `arr` is empty for them, so at() must not
+    // be used on such a value (it used to read past the end of `arr`).
+    bool isNumericArray() const { return type == Array && numeric; }
     size_t size() const {
         if (type == Array) return numeric ? nums.size() : arr.size();
         if (type == Object) return keys.size();
@@ -60,7 +63,13 @@ struct Value {
         if (numeric) return nums[i];
         return arr[i].num;
     }
-    const Value& at(size_t i) const { return arr[i]; }
+    // Bounds-safe view of a non-numeric array element. Returns a null Value for
+    // out-of-range indices and for numeric arrays (which keep data in `nums`).
+    const Value& at(size_t i) const {
+        static const Value kNull;
+        if (numeric || i >= arr.size()) return kNull;
+        return arr[i];
+    }
 };
 
 class Parser {

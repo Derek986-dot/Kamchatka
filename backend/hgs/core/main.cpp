@@ -12,6 +12,11 @@
 #include <io.h>
 #endif
 
+// Версия ядра: --version нужен CI-шагу и оператору, чтобы отличить сборку.
+#ifndef HGS_VERSION
+#define HGS_VERSION "0.1.0"
+#endif
+
 static std::string readAll(const std::string& path) {
     if (path == "-") {
 #ifdef _WIN32
@@ -85,6 +90,18 @@ static std::string toJson(const Instance& in, const hgs::Result& r, unsigned lon
 }
 
 int main(int argc, char** argv) {
+    if (argc == 2) {
+        std::string flag = argv[1];
+        if (flag == "--help" || flag == "-h") {
+            std::printf("usage: %s input.json output.json   (use '-' for stdin/stdout)\n",
+                        argv[0]);
+            return 0;
+        }
+        if (flag == "--version" || flag == "-v") {
+            std::printf("hgs core %s\n", HGS_VERSION);
+            return 0;
+        }
+    }
     if (argc < 3) {
         std::fprintf(stderr, "usage: %s input.json output.json   (use '-' for stdin/stdout)\n", argv[0]);
         return 1;

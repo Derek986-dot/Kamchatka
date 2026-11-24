@@ -9,8 +9,7 @@ Knows nothing about snow/maps: only tasks, vehicles, travel matrices, objective.
   "classes": {                       // per vehicle class: deadhead travel-time matrix (seconds), N x N, row=from col=to.
     "plow":   {"matrix": [[...], ...]},   // value < 0 means unreachable
     "loader": {"matrix": [[...], ...]}
-  },
-  "tasks": [ {
+  },  "tasks": [ {
      "id": 0,                        // unique int
      "start_node": 3, "end_node": 7, // vehicle enters task at start_node, leaves at end_node
      "service_time": {"plow": 120.0},// seconds per class; class absent => that class cannot do the task
@@ -34,6 +33,8 @@ Knows nothing about snow/maps: only tasks, vehicles, travel matrices, objective.
   "params": {"time_limit_s": 10, "seed": 1, "pop_min": 25, "pop_gen": 40, "max_iter_no_improve": 20000}
 }
 Completion time of a task = start + service_time(class). Every task must be served exactly once by a compatible vehicle.
+`matrix` must be an array of N rows, each row an array of N numbers (a flat
+array of N numbers, or rows of strings, is rejected as invalid input).
 
 ## Output JSON
 {
@@ -42,7 +43,14 @@ Completion time of a task = start + service_time(class). Every task must be serv
                "visits": [ {"task": 0, "arrive": t, "start": t, "end": t} ],
                "return_time": t, "deadhead": s, "wait": s} ],
   "unassigned": [task ids that no vehicle can serve],
-  "objective": {"total": x, "latency": x, "deadhead": x, "wait": x, "overtime": x, "makespan": x},
+  "objective": {"total": x, "latency": x, "deadhead": x, "wait": x, "overtime": x, "makespan": x, "lateness": x},
   "stats": {"iterations": n, "time_s": t, "best_found_at_s": t, "seed": s}
 }
-All components are the RAW (unweighted) sums; total = weighted sum.
+All components except `lateness` are the RAW (unweighted) sums;
+`lateness` is already weighted by `deadline_weight` and is added to `total`
+as-is: total = w_lat*latency + w_dh*deadhead + w_wait*wait
++ w_ot*overtime + w_ms*makespan + lateness.
+
+On a rejected input or an unsolvable instance the solver exits with code 2 and
+writes `{"status": "error", "error": "<message>"}` to the output file; code 1
+means bad CLI usage (no arguments). `--help` and `--version` exit 0.
