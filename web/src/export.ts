@@ -70,7 +70,7 @@ export function planToCsv(
     ["Заезды самосвалов под погрузку", String(stats.truckLoads)],
     ["Вывозов (рейсов)", String(stats.dumps)],
     ["Проходов", String(passesCount(vehicles))],
-    ["Движок", String(meta?.engine ?? "swgi")],
+    ["Движок", "HGS"],
   ];
   return (
     "\uFEFF" +
@@ -263,7 +263,7 @@ export function routeSheetHtml(
     Смена: <b>${escapeHtml(fmtDateTime(shiftStart))}</b> → <b>${escapeHtml(fmtShiftWindow(shiftStart, stats.shiftEndS))}</b><br>
     Машин: ${stats.vehicles} · Снег: ${Number.isFinite(snow) ? `${snow} см` : "—"} · Проходов: ${Number.isFinite(passes) ? passes : "—"} ·
     Уборка Σ: ${escapeHtml(fmtDuration(stats.workS))} · Пробег Σ: ${stats.totalKm.toFixed(1)} км ·
-    Движок: ${escapeHtml(String(meta?.engine ?? "swgi").toUpperCase())}
+    Движок: HGS
   </p>
   ${body}
   <div class="sign">

@@ -33,6 +33,9 @@ SHIFT_END_S = 12 * 3600
 # Depot: one central point every vehicle leaves from and returns to.
 DEPOT_NODE_CANDIDATE = (158.64, 53.02)
 DUMP_POLYGON_SIZE = 0.00055  # ~50 m half-side
+# Shared snow dump outside the city, near Yelizovo.
+DUMP_OUTSIDE_LONLAT = (158.3806, 53.1871)
+DUMP_OUTSIDE_SIZE = 0.0016
 
 
 def load_graph(path):
@@ -316,6 +319,17 @@ def dump_polygon(router, node):
     return ring
 
 
+def outside_dump_polygon(lon, lat, size=DUMP_OUTSIDE_SIZE):
+    """Rectangular snow-dump site outside the city (Yelizovo)."""
+    return [
+        [round(lon - size, 7), round(lat - size * 0.7, 7)],
+        [round(lon + size, 7), round(lat - size * 0.7, 7)],
+        [round(lon + size, 7), round(lat + size * 0.7, 7)],
+        [round(lon - size, 7), round(lat + size * 0.7, 7)],
+        [round(lon - size, 7), round(lat - size * 0.7, 7)],
+    ]
+
+
 def northern_priority_node(graph):
     """Northernmost node on a priority-1 road: the dump outside the city core."""
     nodes = {str(node["id"]): node for node in graph.get("nodes", [])}
@@ -531,9 +545,9 @@ def build_plan(graph, plow_count, loader_count, truck_count, ways_per_plow,
     if not dump_node:
         raise SystemExit("не найден узел для полигона за городом")
 
-    dump_lon, dump_lat = router.coords[dump_node]
+    dump_lon, dump_lat = DUMP_OUTSIDE_LONLAT
     dump_point = [round(dump_lon, 7), round(dump_lat, 7)]
-    dump_ring = dump_polygon(router, dump_node)
+    dump_ring = outside_dump_polygon(dump_lon, dump_lat)
     depot_lon, depot_lat = router.coords[depot_node]
 
     chains = pick_chains(ways, plow_count, ways_per_plow, router.coords)
@@ -622,8 +636,14 @@ def build_plan(graph, plow_count, loader_count, truck_count, ways_per_plow,
             segment(tline, "load", profile["load_s"], router.coords[node],
                     edge_id="load:%s" % node, street=point["name"])
             travel(router, tline, node, dump_node, TRAVEL_SPEED_MPS)
+            dump_from = list(router.coords[dump_node])
+            offroad = meters_between(dump_from, dump_point)
+            segment(tline, "travel", offroad / TRAVEL_SPEED_MPS,
+                    [dump_from, dump_point], street="Выезд к полигону (Елизово)")
             segment(tline, "dump", profile["dump_s"], dump_point,
-                    edge_id="dump:%s" % dump_node, street="Снегополигон")
+                    edge_id="dump:%s" % dump_node, street="Снегополигон (Елизово)")
+            segment(tline, "travel", offroad / TRAVEL_SPEED_MPS,
+                    [dump_point, dump_from], street="Возврат с полигона")
             truck_time[truck_index] = tline[-1]["end_s"]
             truck_pos[truck_index] = dump_node
         travel(router, timeline, loader_pos, depot_node, LOADER_SPEED_MPS)
@@ -657,7 +677,7 @@ def build_plan(graph, plow_count, loader_count, truck_count, ways_per_plow,
         },
         "dump": {
             "node": int(dump_node) if dump_node.isdigit() else dump_node,
-            "name": "Снегополигон (за городом)",
+            "name": "Снегополигон (Елизово)",
             "lon": dump_point[0],
             "lat": dump_point[1],
             "polygon": dump_ring,

@@ -414,9 +414,7 @@ export function App() {
 
     const segments = result.plan.vehicles.reduce((sum, item) => sum + item.timeline.length, 0);
     const makespan = Number(metrics.makespan_s);
-    return `Excel · ${file.name} · ${loaded.length} ${plural(loaded.length, ["машина", "машины", "машин"])} · ${segments} ${plural(segments, ["сегмент", "сегмента", "сегментов"])} · движок ${String(
-      result.engine,
-    ).toUpperCase()}${Number.isFinite(makespan) ? ` · ${fmtDuration(makespan)}` : ""}`;
+    return `Excel · ${file.name} · ${loaded.length} ${plural(loaded.length, ["машина", "машины", "машин"])} · ${segments} ${plural(segments, ["сегмент", "сегмента", "сегментов"])} · движок HGS${Number.isFinite(makespan) ? ` · ${fmtDuration(makespan)}` : ""}`;
   };
 
   useEffect(() => {

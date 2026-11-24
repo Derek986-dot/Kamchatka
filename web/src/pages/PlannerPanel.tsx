@@ -30,6 +30,7 @@ interface Props {
 }
 
 const DEFAULT_DISTRICT: LonLatBbox = [158.453, 52.889, 158.833, 53.177];
+const PRODUCT_ENGINE = "swgi";
 const BBOX_HINTS = ["Запад (min lon)", "Юг (min lat)", "Восток (max lon)", "Север (max lat)"];
 
 export function PlannerPanel({
@@ -56,7 +57,6 @@ export function PlannerPanel({
 }: Props) {
   const [contractorId, setContractorId] = useState(contractors[0]?.id ?? "");
   const [snow, setSnow] = useState(initialParams?.snow ?? 8);
-  const [engine, setEngine] = useState(initialParams?.engine === "hgs" ? "hgs" : "swgi");
   const [phase, setPhase] = useState<Phase>("idle");
   const [excelPhase, setExcelPhase] = useState<Phase>("idle");
   const [message, setMessage] = useState<string | null>(null);
@@ -78,7 +78,7 @@ export function PlannerPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current]);
 
-  const signature = draftSignature(contractorId, bbox, snow, engine, shiftStart);
+  const signature = draftSignature(contractorId, bbox, snow, PRODUCT_ENGINE, shiftStart);
   useEffect(() => {
     onParamsChange(signature);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -92,7 +92,6 @@ export function PlannerPanel({
     setContractorId(initialParams.contractorId);
     setBbox(initialParams.bbox.map(String));
     setSnow(initialParams.snow);
-    setEngine(initialParams.engine === "hgs" ? "hgs" : "swgi");
   }, [initialParams, builtSignature]);
 
   const chooseContractor = (id: string) => {
@@ -123,7 +122,7 @@ export function PlannerPanel({
           contractorId: contractorId || current?.id || "",
           bbox: numbers as LonLatBbox,
           snow,
-          engine,
+          engine: PRODUCT_ENGINE,
           shiftStart,
         },
         signature,
@@ -147,7 +146,7 @@ export function PlannerPanel({
           contractorId: contractorId || current?.id || "",
           bbox: bbox.map(Number) as LonLatBbox,
           snow,
-          engine,
+          engine: PRODUCT_ENGINE,
           shiftStart,
         },
         signature,
@@ -287,17 +286,11 @@ export function PlannerPanel({
             onChange={(event) => setSnow(Number(event.target.value))}
           />
         </label>
-        <label className="field grow">
+        <div className="field grow">
           <span>Движок</span>
-          <select value={engine} onChange={(event) => setEngine(event.target.value)}>
-            <option value="swgi">SWGI</option>
-            <option value="hgs">HGS</option>
-          </select>
-        </label>
+          <b className="readonly-value">HGS</b>
+        </div>
       </div>
-      {engine === "hgs" && (
-        <p className="hint">HGS: расчёт на городском графе, ~10 секунд.</p>
-      )}
 
       <Button view="action" size="l" width="max" loading={phase === "building"} onClick={build}>
         {phase === "building" ? "Считаем план…" : "Спроектировать маршруты"}
@@ -336,8 +329,7 @@ export function PlannerPanel({
               <div className="history-main">
                 <b>{entry.contractorName ?? "—"}</b>
                 <small>
-                  {fmtDateTime(entry.params.shiftStart)} ·{" "}
-                  {entry.params.engine === "hgs" ? "HGS" : "SWGI"} · снег {entry.params.snow} см
+                  {fmtDateTime(entry.params.shiftStart)} · HGS · снег {entry.params.snow} см
                 </small>
               </div>
               <button type="button" onClick={() => onRestoreHistory(entry)}>

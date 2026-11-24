@@ -23,7 +23,7 @@ export function KpiBar({
   const snow = Number(meta?.snow_cm);
   const passes = passesCount(vehicles) || Number(meta?.passes);
   const loadCycles = stats.loaderLoads || stats.loads;
-  const engine = typeof meta?.engine === "string" ? meta.engine.toUpperCase() : null;
+  const engine = vehicles.length ? "HGS" : null;
 
   if (!vehicles.length) {
     return (
