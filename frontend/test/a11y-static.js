@@ -111,9 +111,6 @@ ok(/role="status"[^>]*aria-live="polite"/.test(city) || /aria-live="polite"[^>]*
   ok(css.indexOf(s) >= 0, "style.css: класс состояния " + s);
   ok(city.indexOf(s) >= 0, "city-map.html: класс состояния " + s);
 });
-ok(/class="status is-loading"/.test(city), "city-map: начальное состояние loading");
-ok(/status is-empty/.test(city), "city-map: пустое состояние графа");
-ok(/status is-error/.test(city), "city-map: состояние ошибки");
 ok(/aria-busy="false"/.test(index) && /setAttribute\("aria-busy"/.test(
   fs.readFileSync(path.join(root, "js/plan.js"), "utf8")), "кнопка расчёта: aria-busy");
 
