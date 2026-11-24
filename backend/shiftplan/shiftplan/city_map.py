@@ -55,6 +55,7 @@ CLI:
 """
 import argparse
 import json
+import math
 import os
 import sys
 
@@ -63,17 +64,183 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 
+GRAPH_SCHEMA = "city-graph/1"
+GRAPH_WRAPPER_PREFIX = "window.GRAPH_DATA="
+
+
 class CityMapError(ValueError):
     """Ошибка адаптации: в входе перечислены конкретные проблемные точки."""
 
 
 # --------------------------------------------------------------------- загрузка
+def _as_float(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _node_ref(raw):
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def validate_city_graph(graph):
+    """Проверить городской граф по схеме ``city-graph/1``.
+
+    Чистая функция без I/O: возвращает список адресных проблем (пустой список
+    — граф валиден) и никогда не падает трейсбеком на битых данных. Каждая
+    проблема называет конкретный ``nodes[i]``/``edges[i]`` и поле.
+    """
+    problems = []
+    if not isinstance(graph, dict):
+        return ["граф должен быть JSON-объектом"]
+    nodes = graph.get("nodes")
+    if not isinstance(nodes, list) or not nodes:
+        problems.append("nodes: обязательный непустой список узлов")
+        nodes = []
+    edges = graph.get("edges")
+    if not isinstance(edges, list):
+        problems.append("edges: обязательный список рёбер")
+        edges = []
+
+    known = {}
+    for i, node in enumerate(nodes):
+        if not isinstance(node, dict):
+            problems.append(f"nodes[{i}]: узел должен быть объектом")
+            continue
+        raw = node.get("id")
+        key = _node_ref(raw)
+        if key is None:
+            problems.append(f"nodes[{i}].id: нечисловой id {raw!r}")
+            continue
+        if key in known:
+            problems.append(f"nodes[{i}].id: дубликат узла {key}")
+            continue
+        lon = _as_float(node.get("lon"))
+        lat = _as_float(node.get("lat"))
+        if lon is None or not -180.0 <= lon <= 180.0:
+            problems.append(f"nodes[{i}] ({key}).lon: нужна долгота WGS84 "
+                            f"в [-180, 180], получено {node.get('lon')!r}")
+        if lat is None or not -90.0 <= lat <= 90.0:
+            problems.append(f"nodes[{i}] ({key}).lat: нужна широта WGS84 "
+                            f"в [-90, 90], получено {node.get('lat')!r}")
+        known[key] = node
+
+    seen = set()
+    for i, edge in enumerate(edges):
+        if not isinstance(edge, dict):
+            problems.append(f"edges[{i}]: ребро должно быть объектом")
+            continue
+        raw_id = edge.get("id")
+        if raw_id is None or str(raw_id).strip() == "":
+            eid = f"edges[{i}]"
+            problems.append(f"{eid}: нет id ребра")
+        else:
+            eid = str(raw_id)
+            if eid in seen:
+                problems.append(f"ребро {eid!r}: дубликат id")
+            seen.add(eid)
+        for fld in ("u", "v"):
+            key = _node_ref(edge.get(fld))
+            if key is None:
+                problems.append(f"ребро {eid!r}: {fld}={edge.get(fld)!r} "
+                                f"не является id узла")
+            elif key not in known:
+                problems.append(f"ребро {eid!r}: {fld}={key} отсутствует "
+                                f"в nodes")
+        length = _as_float(edge.get("length_m"))
+        if length is None or length <= 0:
+            problems.append(f"ребро {eid!r}: length_m должен быть > 0, "
+                            f"получено {edge.get('length_m')!r}")
+        width = _as_float(edge.get("width_m"))
+        if width is None or width <= 0:
+            problems.append(f"ребро {eid!r}: width_m должен быть > 0, "
+                            f"получено {edge.get('width_m')!r}")
+        if edge.get("lanes") is not None:
+            try:
+                if int(edge["lanes"]) < 1:
+                    raise ValueError
+            except (TypeError, ValueError):
+                problems.append(f"ребро {eid!r}: lanes должен быть целым >= 1, "
+                                f"получено {edge.get('lanes')!r}")
+        if "oneway" in edge and not isinstance(edge["oneway"], bool):
+            problems.append(f"ребро {eid!r}: oneway должен быть true/false, "
+                            f"получено {edge.get('oneway')!r}")
+        geo = edge.get("geometry")
+        if geo is not None:
+            if not isinstance(geo, list) or len(geo) < 2:
+                problems.append(f"ребро {eid!r}: geometry должна быть "
+                                f"полилинией минимум из 2 точек")
+            else:
+                for j, pt in enumerate(geo):
+                    if (not isinstance(pt, (list, tuple)) or len(pt) < 2
+                            or _as_float(pt[0]) is None
+                            or _as_float(pt[1]) is None):
+                        problems.append(f"ребро {eid!r}: geometry[{j}] должна "
+                                        f"быть [lon, lat]")
+                        break
+    return problems
+
+
+def _drop_unusable_edges(graph):
+    """Убрать рёбра без положительной length_m (диагностика сохраняется).
+
+    Такие рёбра не участвуют в расчёте (см. ``dropped_zero_length`` в
+    диагностике адаптера), поэтому до строгой валидации они отбрасываются.
+    """
+    dropped = []
+    edges = graph.get("edges")
+    if not isinstance(edges, list):
+        return graph, dropped
+    kept = []
+    for edge in edges:
+        if isinstance(edge, dict):
+            length = _as_float(edge.get("length_m"))
+            if length is None or length <= 0:
+                dropped.append(str(edge.get("id")))
+                continue
+        kept.append(edge)
+    if dropped:
+        graph["edges"] = kept
+    return graph, dropped
+
+
 def load_city_graph(path):
+    """Граф города из JSON или из JS-обёртки ``window.GRAPH_DATA={...};``.
+
+    Обёртка разбирается текстово (JS не исполняется). Перед возвратом граф
+    проходит ``validate_city_graph``; рёбра без положительной длины
+    отбрасываются и запоминаются в ``meta.dropped_zero_length``.
+    """
     with open(path, encoding="utf-8") as f:
-        graph = json.load(f)
-    for key in ("nodes", "edges"):
-        if key not in graph:
-            raise CityMapError(f"в графе города нет секции '{key}': {path}")
+        text = f.read()
+    stripped = text.lstrip()
+    if stripped.startswith(GRAPH_WRAPPER_PREFIX):
+        payload = stripped[len(GRAPH_WRAPPER_PREFIX):].rstrip()
+        if payload.endswith(";"):
+            payload = payload[:-1]
+        try:
+            graph = json.loads(payload)
+        except json.JSONDecodeError as e:
+            raise CityMapError(f"не удалось разобрать JSON из JS-обёртки "
+                               f"{path}: {e}")
+    else:
+        try:
+            graph = json.loads(text)
+        except json.JSONDecodeError as e:
+            raise CityMapError(f"граф города не является JSON: {path}: {e}")
+    if not isinstance(graph, dict):
+        raise CityMapError(f"граф города должен быть JSON-объектом: {path}")
+    graph, dropped = _drop_unusable_edges(graph)
+    problems = validate_city_graph(graph)
+    if problems:
+        raise CityMapError("граф города невалиден:\n  - "
+                           + "\n  - ".join(problems))
+    if dropped:
+        graph.setdefault("meta", {})["dropped_zero_length"] = dropped
     return graph
 
 
@@ -83,6 +250,114 @@ def load_scenario(path):
     if not isinstance(scenario, dict):
         raise CityMapError(f"сценарий должен быть JSON-объектом: {path}")
     return scenario
+
+
+# ------------------------------------------------------------------ светофоры
+SIGNAL_PREFIXES = ("window.OSM_SIGNALS_DATA", "window.KSODD_SIGNALS")
+DEFAULT_SIGNAL_DELAY_S = 20.0
+SIGNAL_MATCH_RADIUS_M = 25.0
+
+
+def load_signals(path):
+    """Светофоры из JS-массива ``window.OSM_SIGNALS_DATA``/``window.KSODD_SIGNALS``.
+
+    Префикс срезается текстово, JS не исполняется. Возвращает список объектов;
+    у КСОДД координат может не быть — такие точки остаются в диагностике
+    ``unmatched`` и не теряются молча.
+    """
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    stripped = text.lstrip()
+    payload = stripped
+    for prefix in SIGNAL_PREFIXES:
+        if stripped.startswith(prefix):
+            rest = stripped[len(prefix):].lstrip()
+            if rest.startswith("="):
+                rest = rest[1:]
+            payload = rest
+            break
+    payload = payload.rstrip()
+    if payload.endswith(";"):
+        payload = payload[:-1]
+    try:
+        data = json.loads(payload)
+    except json.JSONDecodeError as e:
+        raise CityMapError(f"не удалось разобрать светофоры {path}: {e}")
+    if not isinstance(data, list):
+        raise CityMapError(f"светофоры должны быть JSON-массивом: {path}")
+    return data
+
+
+def _signal_delay(entry):
+    """Средняя задержка: avg_delay_s, иначе cycle_s/2, иначе 20 с."""
+    for key in ("avg_delay_s", "cycle_s"):
+        value = _as_float(entry.get(key))
+        if value is not None and value > 0:
+            return value / 2.0 if key == "cycle_s" else value
+    return DEFAULT_SIGNAL_DELAY_S
+
+
+def match_signals(node_lonlat, signals, radius_m=SIGNAL_MATCH_RADIUS_M):
+    """Привязать точки светофоров к ближайшим узлам графа.
+
+    Возвращает ``(traffic_lights, diagnostics)``: светофоры с ``node``,
+    ``cycle_s`` и ``avg_delay_s``; диагностика — ``matched``, ``duplicates``
+    (несколько сигналов на одном узле) и ``unmatched`` с причиной.
+    """
+    diag = {"matched": 0, "duplicates": 0, "unmatched": []}
+    if not signals:
+        return [], diag
+    lat0 = 53.0
+    if node_lonlat:
+        lat0 = sum(lat for _lon, lat in node_lonlat.values()) / len(node_lonlat)
+    m_lon = 111320.0 * math.cos(math.radians(lat0))
+    m_lat = 111320.0
+    step = max(float(radius_m), 20.0)
+    grid = {}
+    for nid, (lon, lat) in node_lonlat.items():
+        key = (int(math.floor(lon * m_lon / step)),
+               int(math.floor(lat * m_lat / step)))
+        grid.setdefault(key, []).append(nid)
+    span = int(math.ceil(float(radius_m) / step)) + 1
+    lights = {}
+    for entry in signals:
+        if not isinstance(entry, dict):
+            diag["unmatched"].append({"id": None,
+                                      "reason": "элемент не объект"})
+            continue
+        sid = entry.get("id")
+        lon = _as_float(entry.get("lon"))
+        lat = _as_float(entry.get("lat"))
+        if lon is None or lat is None:
+            diag["unmatched"].append({
+                "id": sid,
+                "reason": "нет координат (КСОДД — только адрес)"})
+            continue
+        cx = int(math.floor(lon * m_lon / step))
+        cy = int(math.floor(lat * m_lat / step))
+        best = None
+        for gx in range(cx - span, cx + span + 1):
+            for gy in range(cy - span, cy + span + 1):
+                for nid in grid.get((gx, gy), ()):
+                    nlon, nlat = node_lonlat[nid]
+                    dist = math.hypot((nlon - lon) * m_lon,
+                                      (nlat - lat) * m_lat)
+                    if dist <= radius_m and (best is None or dist < best[0]):
+                        best = (dist, nid)
+        if best is None:
+            diag["unmatched"].append({
+                "id": sid,
+                "reason": f"нет узла в радиусе {radius_m:g} м"})
+            continue
+        nid = best[1]
+        if nid in lights:
+            diag["duplicates"] += 1
+            continue
+        cycle = _as_float(entry.get("cycle_s")) or 0.0
+        lights[nid] = {"node": nid, "cycle_s": float(cycle),
+                       "avg_delay_s": _signal_delay(entry)}
+        diag["matched"] += 1
+    return [lights[n] for n in sorted(lights)], diag
 
 
 # ------------------------------------------------------------------ валидация
@@ -123,13 +398,21 @@ def direction_width(edge):
 
 
 # ------------------------------------------------------------------ сборка
-def build_shiftplan_input(graph, scenario, snow_cm=None):
-    """(data, diagnostics): городской граф + сценарий -> вход CONTRACT.md §1."""
+def build_shiftplan_input(graph, scenario, snow_cm=None, signals=None):
+    """(data, diagnostics): городской граф + сценарий -> вход CONTRACT.md §1.
+
+    ``signals`` — необязательный список точек светофоров (см. ``load_signals``);
+    они привязываются к узлам и добавляются в ``traffic_lights``, не перекрывая
+    явные светофоры сценария.
+    """
     problems = []
-    diag = {"dropped_zero_length": [], "width": {"oneway": 0, "share": 0,
-            "shared": 0}, "shared_pairs": {"kept_by_reach": 0,
-            "kept_by_id": 0, "transit_only": 0},
-            "required_selected": 0}
+    diag = {"dropped_zero_length": list(
+        (graph.get("meta") or {}).get("dropped_zero_length") or []),
+        "width": {"oneway": 0, "share": 0,
+                  "shared": 0}, "shared_pairs": {"kept_by_reach": 0,
+                  "kept_by_id": 0, "transit_only": 0},
+            "required_selected": 0,
+            "signals": {"matched": 0, "duplicates": 0, "unmatched": []}}
 
     # --- узлы: id -> int, проверка уникальности
     nodes = []
@@ -352,6 +635,19 @@ def build_shiftplan_input(graph, scenario, snow_cm=None):
             "cycle_s": float(tl.get("cycle_s") or 0.0),
             "avg_delay_s": float(tl.get("avg_delay_s") or 0.0),
         })
+
+    # --- светофоры из файла сигналов (MAP-08): привязка к узлам, без дублей
+    if signals:
+        matched, sig_diag = match_signals(node_lonlat, signals)
+        diag["signals"] = sig_diag
+        have = {tl["node"] for tl in traffic_lights}
+        for tl in matched:
+            if tl["node"] in have:
+                continue
+            traffic_lights.append(tl)
+            have.add(tl["node"])
+        traffic_lights.sort(key=lambda tl: tl["node"])
+
     if problems:
         raise CityMapError("сценарий невалиден:\n  - " + "\n  - ".join(problems))
 
@@ -445,6 +741,9 @@ def main(argv=None):
                          "строку (перекрывает required сценария)")
     ap.add_argument("--diag", default=None,
                     help="куда записать JSON-диагностику адаптации")
+    ap.add_argument("--signals", default=None,
+                    help="файл светофоров: JS-массив window.OSM_SIGNALS_DATA "
+                         "или window.KSODD_SIGNALS (привязка к узлам графа)")
     args = ap.parse_args(argv)
 
     try:
@@ -457,8 +756,10 @@ def main(argv=None):
                 edges = [ln.strip() for ln in f
                          if ln.strip() and not ln.startswith("#")]
             scenario["required"] = {"edges": edges}
+        signals = load_signals(args.signals) if args.signals else None
         data, diag = build_shiftplan_input(graph, scenario,
-                                           snow_cm=args.snow_cm)
+                                           snow_cm=args.snow_cm,
+                                           signals=signals)
     except (CityMapError, OSError, json.JSONDecodeError) as e:
         raise SystemExit(f"city_map: ошибка: {e}")
 
@@ -481,6 +782,11 @@ def main(argv=None):
     if diag["dropped_zero_length"]:
         print(f"dropped zero-length: {len(diag['dropped_zero_length'])} "
               f"{diag['dropped_zero_length'][:5]}")
+    sig = diag.get("signals") or {}
+    if sig.get("matched") or sig.get("unmatched"):
+        print(f"signals: matched={sig.get('matched', 0)} "
+              f"duplicates={sig.get('duplicates', 0)} "
+              f"unmatched={len(sig.get('unmatched') or [])}")
     if args.diag:
         diag_out = dict(diag,
                         dropped_zero_length=diag["dropped_zero_length"])

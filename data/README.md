@@ -63,7 +63,13 @@ window.GRAPH_DATA={...};
 
 `backend/city_map.py` срезает префикс текстово и парсит JSON. JS не исполняется.
 
-Схема:
+Схема: **`city-graph/1`**. Её проверяет чистая функция
+`validate_city_graph(graph) -> list[str]` (в `backend/city_map.py` и
+`backend/shiftplan/shiftplan/city_map.py`): она возвращает адресные ошибки
+(«ребро `E42`: u=999 отсутствует в nodes», «geometry должна быть полилинией
+минимум из 2 точек») и не бросает трейсбеков. `load_city_graph` вызывает её до
+сборки входа; рёбра с `length_m <= 0` отбрасываются заранее и попадают в
+`meta.dropped_zero_length` (диагностика адаптера).
 
 ```json
 {
@@ -102,10 +108,11 @@ window.GRAPH_DATA={...};
 | `edges[].length_m` | number | да | длина, м; `<=0` отбрасывается |
 | `edges[].slope_pct` | number | нет | уклон, % |
 | `edges[].priority` | integer | нет | 1/2/3, по умолчанию 3 |
-| `edges[].geometry` | array<[number,number]> | нет | полилиния WGS84 |
+| `edges[].geometry` | array<[number,number]> | нет | полилиния WGS84, минимум 2 точки; `[]`/1 точка — ошибка схемы |
 
-Фактический объём: **39 023 узла / 81 510 дуг**. Файл большой; не редактировать
-вручную. Источник — проект road_graph_project / OSM-выгрузка.
+Фактический объём: **39 023 узла / 81 510 дуг** в файле; 2 дуги с
+`length_m <= 0` отбрасываются при загрузке, в расчёт идёт 81 508. Файл большой;
+не редактировать вручную. Источник — проект road_graph_project / OSM-выгрузка.
 
 ### `signals_osm.js`
 
@@ -121,7 +128,25 @@ window.KSODD_SIGNALS=[{"id":1,"address":"...","cycle_s":null,"phases":null,
   "note":"...","source":"ksodd.pdf p42"}];
 ```
 
-Координат нет; на карту попадают только OSM-точки.
+Координат нет; такие записи попадают в диагностику `signals.unmatched` с
+причиной «нет координат (КСОДД — только адрес)», а не теряются молча.
+
+### Светофоры в расчёте (MAP-08)
+
+`backend/city_map.py ... --signals data/maps/signals_osm.js` (или
+`shiftplan.city_map`) читает JS-массив, привязывает каждую точку к ближайшему
+узлу графа в радиусе **25 м** и добавляет запись в `traffic_lights`:
+
+```json
+{"node": 123, "cycle_s": 0.0, "avg_delay_s": 20.0}
+```
+
+Задержка: `avg_delay_s` точки, иначе `cycle_s / 2`, иначе **20 с** по
+умолчанию. Несколько сигналов на одном узле схлопываются (`signals.duplicates`),
+явные светофоры сценария имеют приоритет. Диагностика адаптера:
+`signals.matched`, `signals.duplicates`, `signals.unmatched[]`.
+`Router` добавляет `avg_delay_s` при въезде в узел, поэтому маршрут со
+светофором дольше, чем без него.
 
 ## 2. `examples/input.json` — вход планировщика
 

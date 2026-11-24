@@ -24,14 +24,15 @@ import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+DATA = os.path.normpath(os.path.join(ROOT, "..", "..", "data"))
 sys.path.insert(0, ROOT)
 
 from shiftplan.city_map import (  # noqa: E402
     CityMapError, build_shiftplan_input, load_city_graph, load_scenario,
-    main as city_main,
+    load_signals, main as city_main, validate_city_graph,
 )
 from shiftplan.model import Problem, load_problem  # noqa: E402
-from shiftplan.router import build_routers  # noqa: E402
+from shiftplan.router import Router, build_routers  # noqa: E402
 from shiftplan.plows import build_tasks  # noqa: E402
 from shiftplan.plan import build_plan  # noqa: E402
 from shiftplan.hgs_plows import build_hgs_instance  # noqa: E402
@@ -307,3 +308,160 @@ def test_cli_main_roundtrip(tmp_path):
     assert rc == 0
     p2 = load_problem(str(out2))
     assert 0 < sum(1 for e in p2.edges if e["required"]) < len(p2.edges)
+
+
+# ---------------------------------------------------- схема city-graph/1 (MAP-02)
+def test_validate_city_graph_accepts_valid_fixture():
+    assert validate_city_graph(city_graph()) == []
+
+
+def test_validate_city_graph_reports_address_and_field():
+    graph = city_graph()
+    graph["edges"][0]["u"] = "424242"          # узел отсутствует
+    graph["edges"][1]["length_m"] = 0.0        # нулевая длина
+    graph["edges"][2]["geometry"] = [[158.6, 53.0]]  # одна точка
+    graph["edges"][3]["lanes"] = 0             # недопустимые полосы
+    graph["edges"][4]["id"] = graph["edges"][5]["id"]  # дубликат id
+    problems = validate_city_graph(graph)
+    text = "\n".join(problems)
+    assert "100:1>2" in text and "u=424242" in text
+    assert "100:2>1" in text and "length_m" in text
+    assert "200:2>7" in text and "geometry" in text
+    assert "200:7>3" in text and "lanes" in text
+    assert "дубликат id" in text
+
+
+def test_validate_city_graph_does_not_raise_on_garbage():
+    assert validate_city_graph(None)
+    assert validate_city_graph({"nodes": "oops", "edges": [None, 3]})
+    assert validate_city_graph({"nodes": [{"id": "x"}], "edges": []})
+
+
+def test_load_city_graph_rejects_invalid_with_list(tmp_path):
+    graph = city_graph()
+    graph["edges"][0]["v"] = "999999"
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps(graph), encoding="utf-8")
+    with pytest.raises(CityMapError) as ei:
+        load_city_graph(str(path))
+    assert "100:1>2" in str(ei.value)
+    assert "999999" in str(ei.value)
+
+
+def test_load_city_graph_accepts_js_wrapper(tmp_path):
+    path = tmp_path / "graph.js"
+    path.write_text("window.GRAPH_DATA=" + json.dumps(city_graph()) + ";",
+                    encoding="utf-8")
+    graph = load_city_graph(str(path))
+    assert len(graph["nodes"]) == 9 and len(graph["edges"]) == 11
+
+
+def test_load_city_graph_drops_zero_length_with_diag(tmp_path):
+    graph = city_graph()
+    graph["edges"].append(_e("900", 3, 9, oneway=True, lanes=1, lanes_dir=1,
+                             width=4.0, length=0.0))
+    path = tmp_path / "city.json"
+    path.write_text(json.dumps(graph), encoding="utf-8")
+    loaded = load_city_graph(str(path))
+    assert loaded["meta"]["dropped_zero_length"] == ["900:3>9"]
+    data, diag = build_shiftplan_input(loaded, scenario())
+    assert "900:3>9" in diag["dropped_zero_length"]
+    assert "900:3>9" not in {e["id"] for e in data["edges"]}
+
+
+def test_real_city_graph_passes_schema():
+    """Боевой graph_city_data.js проходит валидатор (MAP-02 acceptance)."""
+    path = os.path.join(DATA, "maps", "graph_city_data.js")
+    if not os.path.isfile(path):
+        pytest.skip("нет data/maps/graph_city_data.js")
+    graph = load_city_graph(path)
+    assert validate_city_graph(graph) == []
+    assert len(graph["nodes"]) == 39023
+    assert len(graph["edges"]) == 81508
+    assert len(graph["meta"]["dropped_zero_length"]) == 2
+
+
+# --------------------------------------------------- светофоры (MAP-08)
+def test_load_signals_parses_both_js_wrappers(tmp_path):
+    osm = tmp_path / "signals_osm.js"
+    osm.write_text('window.OSM_SIGNALS_DATA = [{"id": 1, "lon": 158.602, '
+                   '"lat": 53.0}];', encoding="utf-8")
+    assert load_signals(str(osm))[0]["id"] == 1
+    ksodd = tmp_path / "signals_ksodd.js"
+    ksodd.write_text('window.KSODD_SIGNALS=[{"id": 2, "address": "ул. Ленина"}];',
+                     encoding="utf-8")
+    assert load_signals(str(ksodd))[0]["address"] == "ул. Ленина"
+    with pytest.raises(CityMapError):
+        bad = tmp_path / "bad.js"
+        bad.write_text("window.OSM_SIGNALS_DATA={}", encoding="utf-8")
+        load_signals(str(bad))
+
+
+def test_signals_matched_to_node_and_add_delay():
+    graph = city_graph()
+    scen = scenario()
+    scen["traffic_lights"] = []
+    signals = [
+        {"id": 1, "lon": 158.602, "lat": 53.0},       # узел 2 (точно)
+        {"id": 2, "lon": 158.6021, "lat": 53.0},      # тот же узел -> duplicate
+        {"id": 3, "lon": 170.0, "lat": 60.0},         # далеко -> unmatched
+        {"id": 4, "address": "без координат"},        # КСОДД -> unmatched
+    ]
+    data, diag = build_shiftplan_input(graph, scen, signals=signals)
+    assert diag["signals"]["matched"] == 1
+    assert diag["signals"]["duplicates"] == 1
+    assert len(diag["signals"]["unmatched"]) == 2
+    assert data["traffic_lights"] == [{"node": 2, "cycle_s": 0.0,
+                                       "avg_delay_s": 20.0}]
+    # маршрут, входящий в узел 2, дольше ровно на задержку светофора
+    with_tl = Router(Problem(data), 0.0, 10.0)
+    no_tl_data = json.loads(json.dumps(data))
+    no_tl_data["traffic_lights"] = []
+    without_tl = Router(Problem(no_tl_data), 0.0, 10.0)
+    t_with, path_with = with_tl.travel(4, 2)
+    t_without, _ = without_tl.travel(4, 2)
+    assert 2 in path_with
+    assert t_with == pytest.approx(t_without + 20.0)
+
+
+def test_signal_delay_uses_cycle_half():
+    graph = city_graph()
+    scen = scenario()
+    scen["traffic_lights"] = []
+    data, diag = build_shiftplan_input(
+        graph, scen, signals=[{"id": 1, "lon": 158.602, "lat": 53.0,
+                               "cycle_s": 60.0}])
+    assert diag["signals"]["matched"] == 1
+    assert data["traffic_lights"][0]["avg_delay_s"] == 30.0
+
+
+def test_scenario_traffic_light_wins_over_signal():
+    graph = city_graph()
+    scen = scenario()  # в сценарии уже есть светофор в узле 2 с задержкой 30
+    data, diag = build_shiftplan_input(
+        graph, scen, signals=[{"id": 1, "lon": 158.602, "lat": 53.0}])
+    assert diag["signals"]["matched"] == 1
+    assert data["traffic_lights"] == [{"node": 2, "cycle_s": 60.0,
+                                       "avg_delay_s": 30.0}]
+
+
+def test_cli_with_signals_file(tmp_path):
+    graph_path = tmp_path / "city.json"
+    graph_path.write_text(json.dumps(city_graph()), encoding="utf-8")
+    scen = scenario()
+    scen["traffic_lights"] = []
+    scen_path = tmp_path / "scenario.json"
+    scen_path.write_text(json.dumps(scen), encoding="utf-8")
+    sig_path = tmp_path / "signals.js"
+    sig_path.write_text('window.OSM_SIGNALS_DATA=[{"id":1,"lon":158.602,'
+                        '"lat":53.0}];', encoding="utf-8")
+    out = tmp_path / "input.json"
+    diag = tmp_path / "diag.json"
+    rc = city_main([str(graph_path), str(scen_path), str(out),
+                    "--signals", str(sig_path), "--diag", str(diag)])
+    assert rc == 0
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["traffic_lights"] == [{"node": 2, "cycle_s": 0.0,
+                                       "avg_delay_s": 20.0}]
+    d = json.loads(diag.read_text(encoding="utf-8"))
+    assert d["signals"]["matched"] == 1
