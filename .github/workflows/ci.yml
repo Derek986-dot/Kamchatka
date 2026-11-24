@@ -128,6 +128,26 @@ jobs:
           node test/city-map-static.js
           node test/city-map-performance.js
 
+  web-app:
+    name: web SPA build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install
+        working-directory: web
+        run: npm ci
+      - name: Build
+        working-directory: web
+        run: npm run build
+      - name: Test
+        working-directory: web
+        run: npm test
+
   city:
     name: city_map -> SWGI plan
     runs-on: ubuntu-latest
