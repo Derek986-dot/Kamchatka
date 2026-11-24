@@ -7,5 +7,7 @@
   3. loading  -- валы после проходов, погрузка погрузчиком, карусель самосвалов
   4. plan     -- сводный JSON плана: таймлайны, события дорог, метрики
 """
+__version__ = "0.1.0"
+
 from .model import Problem  # noqa: F401
 from .plan import build_plan  # noqa: F401
