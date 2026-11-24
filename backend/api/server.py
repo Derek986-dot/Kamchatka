@@ -645,7 +645,7 @@ class Handler(BaseHTTPRequestHandler):
         """Отправить ответ, пережив уже закрытое клиентом соединение."""
         try:
             self._send_json(status, payload)
-        except (ConnectionError, TimeoutError, OSError):
+        except (ConnectionError, TimeoutError):
             return
 
     # -------------------------------------------------------------------- API
@@ -812,7 +812,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._respond_safely(e.status, {
                 "ok": False,
                 "error": {"message": e.message, "details": e.details}})
-        except (ConnectionError, TimeoutError, OSError):
+        except (ConnectionError, TimeoutError):
             # Клиент закрыл сокет посреди ответа (перезагрузка вкладки):
             # отвечать некому, и попытка отправить 500 рождала каскад трейсбеков.
             return
