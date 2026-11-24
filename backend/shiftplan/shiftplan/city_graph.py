@@ -277,6 +277,12 @@ def _check_nodes(refs, known, problems, where):
 # ------------------------------------------------------------------ ширины
 def direction_width(edge):
     """(ширина проезда дуги, метода): 'oneway' | 'share' | 'shared'."""
+    if edge.get("width_m") is None:
+        # validate_city_graph пропускает рёбра без width_m; здесь нужен
+        # понятный CityMapError, а не KeyError из середины сборки.
+        raise CityMapError(
+            f"ребро {edge.get('id')!r}: нет width_m (ширина проезда обязательна "
+            f"для расчёта проходов)")
     width = float(edge["width_m"])
     if _is_oneway(edge.get("oneway")):
         return width, "oneway"

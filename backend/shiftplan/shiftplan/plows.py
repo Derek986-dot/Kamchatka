@@ -23,6 +23,8 @@ import itertools
 OBJECTIVE_WEIGHTS = {"w_latency": 1.0, "w_deadhead": 1.0, "w_wait": 0.5,
                      "w_overtime": 1000.0, "w_makespan": 0.0}
 
+EPS = 1e-9
+
 _task_ids = itertools.count()
 
 
@@ -133,7 +135,9 @@ def simulate(route, problem, router, plow, with_legs=False):
         return None
     deadhead += t
     return_time = now + t
-    if with_legs:
+    if with_legs and t > EPS:
+        # Нулевой возврат (плуг уже на финише) не превращаем в LineString
+        # из одной точки — это невалидный GeoJSON.
         legs.append({"kind": "travel", "start_s": now, "end_s": return_time,
                      "from_node": node, "to_node": plow["end_node"],
                      "purpose": "return", "edge_ids": edge_ids,
@@ -166,7 +170,13 @@ def plan_plows(problem, routers, tasks, unreachable):
     routes = {p["id"]: [] for p in problem.plows}
     sims = {}
     for plow in problem.plows:  # пустые маршруты, чтобы objective всегда был полным
-        sims[plow["id"]] = simulate([], problem, routers[plow["id"]], plow)
+        sim = simulate([], problem, routers[plow["id"]], plow)
+        if sim is None:
+            raise ValueError(
+                f"плуг {plow['id']}: от финиша {plow['end_node']} нет пути до "
+                f"старта {plow['start_node']} (или маршрут недостижим) — "
+                f"проверьте граф и габариты машины")
+        sims[plow["id"]] = sim
     for edge, pass_idx, eff_width in order:
         best = None  # (delta_total, plow_id, pos)
         for plow in sorted(problem.plows, key=lambda p: p["id"]):
@@ -205,6 +215,9 @@ def plan_plows(problem, routers, tasks, unreachable):
         router = routers[plow["id"]]
         sim = simulate(routes[plow["id"]], problem, router, plow,
                        with_legs=True)
+        if sim is None:  # pragma: no cover - вставка уже проверяла маршрут
+            raise ValueError(
+                f"плуг {plow['id']}: маршрут не симулируется после сборки")
         result[plow["id"]] = {"route": routes[plow["id"]],
                               "sim": sim,
                               "objective": sims[plow["id"]]}

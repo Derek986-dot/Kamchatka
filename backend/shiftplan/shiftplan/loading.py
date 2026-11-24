@@ -113,6 +113,7 @@ def simulate_loading(problem, routers, windrows):
         # отгружаем вал самосвалами подряд, пока есть объём и смена
         while w["remaining_m3"] > EPS and loader_avail < shift_end - EPS:
             best = None
+            unreachable_dump = 0
             for tr in sorted(trucks, key=lambda x: x["id"]):
                 truck_end = float(tr["shift_end"])
                 if truck_end <= EPS or tr["avail_s"] >= truck_end - EPS:
@@ -129,7 +130,11 @@ def simulate_loading(problem, routers, windrows):
                     continue
                 td, dpath, dedge_ids = tr["router"].travel_path(w["node"],
                                                                 dump_node)
-                td = td if td is not None else 0.0
+                if td is None:
+                    # Полигон недостижим для этой машины: нулевой перегон
+                    # «вывозил» снег телепортом и освобождал самосвал раньше.
+                    unreachable_dump += 1
+                    continue
                 # Смена самосвала: рейс должен целиком уложиться до shift_end_s
                 if start + amount / rate + td + unload_s > truck_end + EPS:
                     continue
@@ -138,6 +143,8 @@ def simulate_loading(problem, routers, windrows):
                     best = (key, tr, tt, tpath, tedge_ids, td, dpath, dedge_ids)
             if best is None:
                 w["leftover_reason"] = (
+                    "ни один самосвал не может доехать до полигона"
+                    if unreachable_dump else
                     "ни один самосвал не успевает до конца смены")
                 break
             (_, tr, tt, tpath, tedge_ids, td, dpath, dedge_ids) = best
