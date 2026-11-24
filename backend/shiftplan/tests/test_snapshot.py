@@ -26,8 +26,8 @@ from shiftplan.model import Problem  # noqa: E402
 from shiftplan.plan import build_plan  # noqa: E402
 from shiftplan.router import Router  # noqa: E402
 from shiftplan.snapshot import (  # noqa: E402
-    SNAPSHOT_SCHEMA, SnapshotError, build_version, graph_fingerprint,
-    hgs_build_id, issue_snapshot, new_store, validate_store,
+    GRAPH_SCHEMA, SNAPSHOT_SCHEMA, SnapshotError, build_version,
+    graph_fingerprint, hgs_build_id, issue_snapshot, new_store, validate_store,
 )
 from shiftplan.hgs_plows import resolve_hgs_binary, HgsBinaryNotFoundError  # noqa: E402
 import shiftplan.cli as cli  # noqa: E402
@@ -452,3 +452,58 @@ def test_new_store_roundtrip(tmp_path, swgi_plan):
         digest.update(f.read())
     assert digest.hexdigest()  # файл пишется без ошибок
     assert validate_store(store)
+
+
+# ------------------------------------- geometry и версия схемы графа (MAP-06)
+def _geo_problem():
+    """Демо-вход, у каждого ребра которого есть полилиния из трёх точек."""
+    with open(INPUT, encoding="utf-8") as f:
+        data = json.load(f)
+    nodes = {n["id"]: (n["lon"], n["lat"]) for n in data["nodes"]}
+    for edge in data["edges"]:
+        a = nodes[edge["from_node"]]
+        b = nodes[edge["to_node"]]
+        mid = [(a[0] + b[0]) / 2.0 + 0.0002,
+               (a[1] + b[1]) / 2.0 + 0.0002]
+        edge["geometry"] = [list(a), mid, list(b)]
+    return Problem(data)
+
+
+def test_snapshot_graph_stores_geometry_and_schema(tmp_path):
+    problem = _geo_problem()
+    plan = build_plan(problem, engine="swgi")
+    _, store, _ = _issue(tmp_path, problem, plan)
+    assert store["graph"]["schema_version"] == GRAPH_SCHEMA
+    stored = {e["id"]: e for e in store["graph"]["edges"]}
+    for edge in problem.edges:
+        assert stored[edge["id"]]["geometry"] == edge["geometry"]
+    with_geo = [e for e in problem.edges if e.get("geometry")]
+    assert with_geo and all(len(stored[e["id"]]["geometry"]) == 3
+                            for e in with_geo)
+
+
+def test_graph_fingerprint_depends_on_geometry():
+    base = _geo_problem()
+    changed = json.loads(json.dumps(base.data))
+    edge = next(e for e in changed["edges"] if e.get("geometry"))
+    edge["geometry"][1][0] += 0.001
+    other = Problem(changed)
+    assert graph_fingerprint(base) != graph_fingerprint(other)
+
+
+def test_legacy_snapshot_without_graph_schema_is_valid():
+    """Старый снимок без graph.schema_version читается без изменений."""
+    example = os.path.join(DATA, "snapshot_minimal.json")
+    if not os.path.exists(example):
+        pytest.skip("пример ещё не добавлен")
+    with open(example, encoding="utf-8") as f:
+        store = json.load(f)
+    assert "schema_version" not in store["graph"]
+    assert validate_store(store)
+
+
+def test_unknown_graph_schema_is_rejected(tmp_path, swgi_plan):
+    _, store, _ = _issue(tmp_path, _demo_problem(), swgi_plan)
+    store["graph"]["schema_version"] = "city-graph/999"
+    with pytest.raises(SnapshotError):
+        validate_store(store)
