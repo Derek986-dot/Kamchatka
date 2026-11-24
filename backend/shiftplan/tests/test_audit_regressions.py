@@ -19,6 +19,7 @@
 import copy
 import json
 import os
+import random
 import sys
 
 import pytest
@@ -186,3 +187,54 @@ def test_direction_width_missing_is_city_map_error():
     edge = {"id": "X1", "from_node": 0, "to_node": 1, "length_m": 10.0}
     with pytest.raises(CityMapError, match="width_m"):
         direction_width(copy.deepcopy(edge))
+
+
+# ------------------------------------------------- симулятор: GPS и шкала
+def test_gps_gap_is_bound_to_tracker():
+    """Разрыв привязан к трекеру машины и реально режет точки.
+
+    Раньше tracker_id оставался None, _in_gaps никогда не срабатывал и в
+    gps.csv не было пропусков, хотя manifest сообщал о разрыве.
+    """
+    from shiftplan.simulator.simulate import _in_gaps, _plan_gap
+    legs = {"П-01": [{"kind": "travel", "start_s": 0.0, "end_s": 3600.0,
+                      "geometry": {"type": "LineString",
+                                   "coordinates": [[158.60, 53.0],
+                                                   [158.70, 53.0]]}}]}
+    tracker_of = {"П-01": "TRK-01"}
+    gaps = []
+    event = _plan_gap(legs, random.Random(7), gaps, None, tracker_of)
+    assert event is not None
+    assert gaps[0]["tracker_id"] == "TRK-01"
+    middle = (gaps[0]["from_rel"] + gaps[0]["to_rel"]) / 2.0
+    assert _in_gaps(gaps, "TRK-01", middle)
+    assert not _in_gaps(gaps, "TRK-01", 0.0)
+    assert gaps[0]["from_rel"] >= 60.0
+    assert gaps[0]["to_rel"] <= 3600.0
+
+
+def test_segment_meters_scales_longitude_by_cosine():
+    """0.01° по параллели на 53° — это ~670 м, а не 1113 м."""
+    from shiftplan.simulator.simulate import segment_meters
+    assert segment_meters((158.60, 53.0), (158.61, 53.0)) == \
+        pytest.approx(669.9, abs=2.0)
+    assert segment_meters((158.60, 53.0), (158.60, 53.01)) == \
+        pytest.approx(1113.2, abs=2.0)
+
+
+def test_input_json_carries_the_day_scale_start(tmp_path, monkeypatch):
+    """input.json пишется уже с датой дня, а не с датой базовой карты."""
+    from datetime import date
+
+    from shiftplan.simulator import simulate as sim
+
+    def stop(*_args, **_kwargs):
+        raise RuntimeError("stop after input.json")
+
+    monkeypatch.setattr(sim, "build_plan", stop)
+    out_dir = tmp_path / "day"
+    with pytest.raises(RuntimeError, match="stop after input.json"):
+        sim.run_day(_base(), date(2026, 11, 25), 7, [], hgs_binary=None,
+                    hgs_time_limit=1, hgs_seed=1, out_dir=str(out_dir))
+    written = json.loads((out_dir / "input.json").read_text(encoding="utf-8"))
+    assert written["meta"]["scale_start_utc"].startswith("2026-11-25")
