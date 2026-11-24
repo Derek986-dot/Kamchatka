@@ -107,6 +107,7 @@ cmake-build-*/
 *.db
 /data/examples/imported.json
 /data/examples/*.tmp
+/data/tiles/
 /mapdata/data/raw/
 
 # --- Локальные артефакты прогонов (city/demo/bench) --------------

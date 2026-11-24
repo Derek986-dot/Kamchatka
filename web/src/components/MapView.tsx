@@ -9,14 +9,28 @@ import {
   type Vehicle,
 } from "../demo";
 
-const BLANK_STYLE: StyleSpecification = {
+const BASE_STYLE: StyleSpecification = {
   version: 8,
-  sources: {},
+  sources: {
+    osm: {
+      type: "raster",
+      tiles: ["/api/tiles/{z}/{x}/{y}.png"],
+      tileSize: 256,
+      maxzoom: 19,
+      attribution: "© OpenStreetMap contributors",
+    },
+  },
   layers: [
     {
       id: "bg",
       type: "background",
       paint: { "background-color": "#F1F0EC" },
+    },
+    {
+      id: "osm",
+      type: "raster",
+      source: "osm",
+      paint: { "raster-opacity": 0.95 },
     },
   ],
 };
@@ -46,6 +60,7 @@ export function MapView({
   const mapRef = useRef<Map | null>(null);
   const markerRef = useRef<Marker | null>(null);
   const [ready, setReady] = useState(false);
+  const [showBase, setShowBase] = useState(true);
   const callbacks = useRef({ onSelectVehicle, onSelectDeviation });
   callbacks.current = { onSelectVehicle, onSelectDeviation };
 
@@ -53,10 +68,10 @@ export function MapView({
     if (!container.current) return;
     const map = new Map({
       container: container.current,
-      style: BLANK_STYLE,
+      style: BASE_STYLE,
       center: [158.627, 53.011],
       zoom: 12.4,
-      attributionControl: false,
+
     });
     mapRef.current = map;
     map.addControl(new NavigationControl({ showCompass: false }), "top-right");
@@ -143,6 +158,12 @@ export function MapView({
 
   useEffect(() => {
     const map = mapRef.current;
+    if (!map || !ready || !map.getLayer("osm")) return;
+    map.setLayoutProperty("osm", "visibility", showBase ? "visible" : "none");
+  }, [ready, showBase]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     const marker = markerRef.current;
     if (!map || !marker || !ready) return;
     const vehicle = vehicles.find((item) => item.id === selectedVehicle);
@@ -164,5 +185,6 @@ export function MapView({
     </div>
   );
 }
+
 
 

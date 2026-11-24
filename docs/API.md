@@ -280,6 +280,26 @@ Invoke-RestMethod -Uri http://127.0.0.1:8080/api/plan -Method Post `
 
 ---
 
+## `GET /api/tiles/{z}/{x}/{y}.png`
+
+Растровая подложка OSM через локальный кэш `data/tiles/<z>/<x>/<y>.png`.
+
+- первый запрос к тайлу скачивает его с `tile.openstreetmap.org`
+  (адрес переопределяется `SNEGOPLAN_TILE_URL`) и кладёт в кэш;
+- повторные запросы отдаются с диска с `Cache-Control: public, max-age=86400`;
+- `400` — `z` вне `0..19` или `x/y` вне диапазона зума; `502` — tile-сервер
+  недоступен;
+- атрибуция «© OpenStreetMap contributors» показывается на карте; для
+  публичного сервиса нужен свой tile-сервер (OSM tile usage policy).
+
+Предзагрузка региона (скачать один раз):
+
+```bat
+python scripts/fetch_tiles.py --zoom-min 11 --zoom-max 14 --yes
+```
+
+Кэш не коммитится (`/data/tiles/` в `.gitignore`).
+
 ## Статика
 
 | Путь | Источник |

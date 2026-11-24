@@ -25,6 +25,8 @@ import shutil
 import sys
 import threading
 import traceback
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
@@ -34,6 +36,10 @@ DATA_DIR = os.path.join(PROJECT_ROOT, "data")
 MAPS_DIR = os.path.join(DATA_DIR, "maps")
 EXAMPLES_DIR = os.path.join(DATA_DIR, "examples")
 FRONTEND_DIR = os.path.join(PROJECT_ROOT, "frontend")
+TILES_DIR = os.path.join(DATA_DIR, "tiles")
+TILE_URL = os.environ.get("SNEGOPLAN_TILE_URL",
+                          "https://tile.openstreetmap.org/{z}/{x}/{y}.png")
+TILE_USER_AGENT = "Snegoplan/0.1 (local pilot; Derek986-dot/Kamchatka)"
 
 sys.path.insert(0, os.path.join(BACKEND_DIR, "shiftplan"))
 
@@ -75,6 +81,35 @@ def _hgs_info():
         return {"available": True, "path": path}
     except HgsBinaryNotFoundError:
         return {"available": False, "path": None}
+
+
+def _tile_bytes(z, x, y):
+    if not 0 <= z <= 19:
+        raise ApiError(400, "тайл: zoom вне диапазона 0..19")
+    limit = 1 << z
+    if not (0 <= x < limit and 0 <= y < limit):
+        raise ApiError(400, "тайл: x/y вне диапазона для zoom")
+    folder = os.path.join(TILES_DIR, str(z), str(x))
+    path = os.path.join(folder, "%d.png" % y)
+    if os.path.isfile(path):
+        with open(path, "rb") as f:
+            return f.read()
+    request = urllib.request.Request(
+        TILE_URL.format(z=z, x=x, y=y),
+        headers={"User-Agent": TILE_USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            data = response.read()
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise ApiError(502, "тайл-сервер недоступен: %s" % e) from None
+    if not data:
+        raise ApiError(502, "тайл-сервер вернул пустой ответ")
+    os.makedirs(folder, exist_ok=True)
+    temp = path + ".tmp"
+    with open(temp, "wb") as f:
+        f.write(data)
+    os.replace(temp, path)
+    return data
 
 
 def _safe_join(root, relative):
@@ -192,6 +227,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_bytes(self, status, body, content_type,
+                    cache_control="public, max-age=86400"):
+        self.send_response(status)
+        self._cors()
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache_control)
+        self.end_headers()
+        self.wfile.write(body)
+
     def _send_file(self, path):
         if not os.path.isfile(path):
             return self._send_text(404, "not found")
@@ -245,6 +290,17 @@ class Handler(BaseHTTPRequestHandler):
                 "hgs": _hgs_info(),
                 "max_body_mb": MAX_BODY // (1024 * 1024),
             })
+        if path.startswith("/api/tiles/"):
+            parts = path[len("/api/tiles/"):].split("/")
+            if len(parts) != 3 or not parts[2].endswith(".png"):
+                raise ApiError(404, "неверный путь тайла: %s" % path)
+            try:
+                z = int(parts[0])
+                x = int(parts[1])
+                y = int(parts[2][:-4])
+            except ValueError:
+                raise ApiError(400, "номер тайла должен быть числом") from None
+            return self._send_bytes(200, _tile_bytes(z, x, y), "image/png")
         if path == "/api/maps":
             items = []
             if os.path.isdir(MAPS_DIR):
