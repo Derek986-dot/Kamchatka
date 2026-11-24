@@ -60,19 +60,24 @@ function getJson(url) {
   });
 }
 
-async function waitForPage(port, timeoutMs = 15000) {
+async function waitForPage(port, timeoutMs = 45000) {
+  // На холодном CI-раннере headless-Chrome стартует 20-30 с: 15 с не хватало,
+  // прогон падал с «page did not open» до первой проверки. Берём любой
+  // page-target — навигацию всё равно задаём через Page.navigate.
   const deadline = Date.now() + timeoutMs;
+  let seen = [];
   while (Date.now() < deadline) {
     try {
       const pages = await getJson(`http://127.0.0.1:${port}/json`);
-      const page = pages.find((item) => item.type === "page" && item.url.startsWith(APP_URL));
+      seen = pages.map((item) => `${item.type}:${item.url}`);
+      const page = pages.find((item) => item.type === "page");
       if (page) return page;
     } catch {
       // browser is still starting
     }
-    await sleep(200);
+    await sleep(250);
   }
-  throw new Error("page did not open");
+  throw new Error(`page did not open (targets: ${seen.join(", ") || "none"})`);
 }
 
 function sleep(ms) {
@@ -191,6 +196,12 @@ const STATE = `(() => {
       "--disable-gpu",
       "--no-sandbox",
       "--enable-unsafe-swiftshader",
+      // CI: без этих флагов холодный старт тянется и падает на /dev/shm.
+      "--disable-dev-shm-usage",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-extensions",
+      "--disable-background-networking",
       `--remote-debugging-port=${port}`,
       `--user-data-dir=${profile}`,
       "--window-size=1440,900",
@@ -212,6 +223,10 @@ const STATE = `(() => {
     cdp = new Cdp(page.webSocketDebuggerUrl);
     await cdp.open();
     await cdp.send("Runtime.enable");
+    await cdp.send("Page.enable");
+    // Навигацию задаём сами: если браузер успел открыть about:blank или
+    // страницу ошибки, target-URL не совпадает с APP_URL и прогон зависал.
+    await cdp.send("Page.navigate", { url: APP_URL });
 
     const state = async () => JSON.parse(await cdp.eval(STATE));
     // Ждём состояние, а не фиксированные 3.5 с: на медленной машине расчёт
@@ -227,7 +242,9 @@ const STATE = `(() => {
       return last;
     };
     const waitForMap = async () => {
-      const deadline = Date.now() + 15000;
+      // После явной Page.navigate приложение грузится заново: 15 с хватало не
+      // всегда (тяжёлый бандл + холодный раннер).
+      const deadline = Date.now() + 40000;
       while (Date.now() < deadline) {
         if (await cdp.eval("Boolean(window.__snegoplanMap)")) return true;
         await sleep(200);
