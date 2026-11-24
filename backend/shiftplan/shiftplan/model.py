@@ -113,21 +113,74 @@ class Problem:
         return [self.nodes[node][0], self.nodes[node][1]]
 
     def edge_geometry(self, edge):
+        """Полилиния ребра (WGS84) или отрезок from_node -> to_node.
+
+        Реальная ``geometry`` используется, когда в ней минимум 2 точки;
+        иначе — обратная совместимость: отрезок между узлами.
+        """
+        geo = edge.get("geometry")
+        if isinstance(geo, (list, tuple)) and len(geo) >= 2:
+            out = []
+            for point in geo:
+                if isinstance(point, (list, tuple)) and len(point) >= 2:
+                    out.append([float(point[0]), float(point[1])])
+            if len(out) >= 2:
+                return out
         return [self.node_lonlat(edge["from_node"]),
                 self.node_lonlat(edge["to_node"])]
 
     @staticmethod
     def offset_right(line, dist_m):
-        """Сдвиг линии вправо по ходу (приближённо, метры -> градусы)."""
-        (x1, y1), (x2, y2) = line
-        dx, dy = x2 - x1, y2 - y1
-        norm = math.hypot(dx, dy) or 1e-12
-        # перпендикуляр вправо по ходу (lon, lat)
-        px, py = dy / norm, -dx / norm
-        m_per_deg_lon = 111320.0 * math.cos(math.radians((y1 + y2) / 2.0))
+        """Сдвиг линии вправо по ходу на ``dist_m`` метров.
+
+        Работает и для отрезка (2 точки), и для полилинии N точек: в
+        внутренних вершинах берётся биссектриса соседних сегментов с
+        miter-поправкой (1/cos(θ/2), ограничена), на развороте ~180° —
+        нормаль входящего сегмента. Метры переводятся в градусы по широте.
+        """
+        pts = [[float(p[0]), float(p[1])] for p in line]
+        if len(pts) < 2 or abs(float(dist_m)) < 1e-12:
+            return pts
+        dist_m = float(dist_m)
+        lat0 = sum(p[1] for p in pts) / len(pts)
+        m_per_deg_lon = 111320.0 * math.cos(math.radians(lat0))
         m_per_deg_lat = 111320.0
-        return [[x + px * dist_m / m_per_deg_lon, y + py * dist_m / m_per_deg_lat]
-                for x, y in line]
+        xs = [p[0] * m_per_deg_lon for p in pts]
+        ys = [p[1] * m_per_deg_lat for p in pts]
+        n = len(pts)
+
+        def segment(i):
+            dx = xs[i + 1] - xs[i]
+            dy = ys[i + 1] - ys[i]
+            norm = math.hypot(dx, dy) or 1e-12
+            return dx / norm, dy / norm
+
+        out = []
+        for i in range(n):
+            if i == 0:
+                dx, dy = segment(0)
+                scale = 1.0
+            elif i == n - 1:
+                dx, dy = segment(n - 2)
+                scale = 1.0
+            else:
+                ax, ay = segment(i - 1)
+                bx, by = segment(i)
+                dx, dy = ax + bx, ay + by
+                norm = math.hypot(dx, dy)
+                if norm < 1e-6:
+                    # разворот ~180°: сдвиг по нормали входящего сегмента
+                    dx, dy = ax, ay
+                    scale = 1.0
+                else:
+                    dx, dy = dx / norm, dy / norm
+                    cos_half = ax * dx + ay * dy
+                    scale = 1.0 / max(cos_half, 0.35)
+            # перпендикуляр вправо по ходу (lon, lat)
+            px, py = dy, -dx
+            out.append([(xs[i] + px * dist_m * scale) / m_per_deg_lon,
+                        (ys[i] + py * dist_m * scale) / m_per_deg_lat])
+        return out
 
 
 def _num(value):
