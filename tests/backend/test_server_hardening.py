@@ -168,6 +168,36 @@ class Hardening(unittest.TestCase):
                          "GET, POST, OPTIONS")
         self.assertIn("POST", headers["Allow"])
 
+    # --------------------------------------------------- полный граф 57 МБ
+    def test_full_graph_needs_explicit_flag(self):
+        """Без ?full=1 большой граф не отдаётся целиком (было ~57 МБ)."""
+        status, _headers, payload = self.call(
+            "GET", "/api/maps/graph_city_data.js")
+        self.assertEqual(status, 413)
+        self.assertIn("bbox", payload["error"]["message"])
+
+    def test_graph_summary_still_works(self):
+        status, _headers, payload = self.call(
+            "GET", "/api/maps/graph_city_data.js?summary=1")
+        self.assertEqual(status, 200)
+        self.assertGreater(payload["nodes"], 0)
+        self.assertGreater(payload["edges"], 0)
+
+    # ---------------------------------------------------------- тайлы
+    def test_tile_server_returning_html_is_rejected(self):
+        """Ответ тайл-сервера проверяется: HTML ошибки не кэшируется как PNG."""
+        from unittest import mock
+
+        fake = mock.MagicMock()
+        fake.__enter__.return_value = fake
+        fake.read.return_value = b"<html>rate limited</html>"
+        with mock.patch.object(api_server.urllib.request, "urlopen",
+                               return_value=fake):
+            status, _headers, payload = self.call("GET",
+                                                  "/api/tiles/19/1/1.png")
+        self.assertEqual(status, 502)
+        self.assertIn("изображение", payload["error"]["message"])
+
 
 class StartupEncoding(unittest.TestCase):
     """`python backend/api/server.py` не должен падать на консоли без кириллицы."""

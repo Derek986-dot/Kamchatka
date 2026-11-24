@@ -41,6 +41,8 @@ TILES_DIR = os.path.join(DATA_DIR, "tiles")
 TILE_URL = os.environ.get("SNEGOPLAN_TILE_URL",
                           "https://tile.openstreetmap.org/{z}/{x}/{y}.png")
 TILE_USER_AGENT = "Snegoplan/0.1 (local pilot; Derek986-dot/Kamchatka)"
+TILE_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"RIFF")  # PNG / JPEG / WebP
+TILE_CACHE_MAX_PER_DIR = 5000
 
 sys.path.insert(0, os.path.join(BACKEND_DIR, "shiftplan"))
 
@@ -53,6 +55,9 @@ from shiftplan.plan import build_plan  # noqa: E402
 
 API_VERSION = __version__
 MAX_BODY = 64 * 1024 * 1024  # 64 MiB: достаточно для city input.json
+# Полный городской граф (~57 МБ JSON) отдаётся только по явному ?full=1:
+# без этого один запрос раздувал ответ и память сервера.
+MAX_FULL_GRAPH_BYTES = 8 * 1024 * 1024
 PLAN_LOCK = threading.Lock()
 ENGINES = ("swgi", "hgs")
 DEFAULT_ENGINE = "swgi"
@@ -150,7 +155,15 @@ def _tile_bytes(z, x, y):
         raise ApiError(502, "тайл-сервер недоступен: %s" % e) from None
     if not data:
         raise ApiError(502, "тайл-сервер вернул пустой ответ")
+    if not data.startswith(TILE_MAGIC):
+        # Раньше любой ответ (HTML ошибки, JSON) кэшировался и отдавался как image/png.
+        raise ApiError(502, "тайл-сервер вернул не изображение")
     os.makedirs(folder, exist_ok=True)
+    try:
+        if len(os.listdir(folder)) >= TILE_CACHE_MAX_PER_DIR:
+            return data  # кэш каталога полон: отдаём, но не пишем (иначе диск)
+    except OSError:
+        pass
     temp = path + ".tmp"
     with open(temp, "wb") as f:
         f.write(data)
@@ -663,14 +676,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/contractors":
             return self._send_json(200, {"ok": True, "contractors": _contractors()})
         if path == "/api/plans/demo":
-            candidates = (
-                ("city", os.path.join(EXAMPLES_DIR, "demo_plan_city.json")),
-                ("verify", os.path.join(PROJECT_ROOT, "out", "verify", "plan.json")),
-            )
-            for name, plan_path in candidates:
-                if os.path.isfile(plan_path):
-                    return self._send_json(200, {"ok": True, "name": name,
-                                                 "plan": _load_json_file(plan_path)})
+            plan_path = os.path.join(EXAMPLES_DIR, "demo_plan_city.json")
+            if os.path.isfile(plan_path):
+                return self._send_json(200, {"ok": True, "name": "city",
+                                             "plan": _load_json_file(plan_path)})
             raise ApiError(404, "демо-план не найден: data/examples/demo_plan_city.json")
         if path == "/api/analytics/demo":
             gps_path = os.path.join(EXAMPLES_DIR, "demo_gps_city.json")
@@ -747,6 +756,15 @@ class Handler(BaseHTTPRequestHandler):
                     tolerance=max(0.0, tolerance),
                     include_nodes=query.get("nodes") == "1",
                 ))
+            if query.get("full") == "1":
+                return self._send_json(200, {"ok": True, "name": name,
+                                             "graph": graph})
+            if os.path.getsize(full) > MAX_FULL_GRAPH_BYTES:
+                raise ApiError(
+                    413,
+                    "граф больше %d МБ: используйте format=geojson&bbox=... "
+                    "или ?summary=1 (полный граф — только явный ?full=1)"
+                    % (MAX_FULL_GRAPH_BYTES // (1024 * 1024)))
             return self._send_json(200, {"ok": True, "name": name, "graph": graph})
         if path == "/api/examples":
             items = []
