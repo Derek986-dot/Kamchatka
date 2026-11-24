@@ -166,9 +166,10 @@ export function MapView({
       zoom: 12.6,
     });
     mapRef.current = map;
-    if (import.meta.env.DEV) {
-      (window as unknown as { __snegoplanMap?: Map }).__snegoplanMap = map;
-    }
+    // Отладочный/e2e-хук: по нему browser-smoke считает отрисованные слои.
+    // Нужен и в prod-сборке — backend раздаёт web/dist, и дымовой прогон
+    // должен проверять именно то, что получает пользователь.
+    (window as unknown as { __snegoplanMap?: Map }).__snegoplanMap = map;
     map.addControl(new NavigationControl({ showCompass: false }), "top-right");
 
     let graphTimer: number | undefined;

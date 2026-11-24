@@ -154,10 +154,15 @@ const CLICK_BUILD = `(() => {
 
 const STATE = `(() => {
   const map = window.__snegoplanMap;
+  // Слой может появиться позже первого кадра: без проверки getLayer запрос
+  // писал в консоль "layer does not exist" и ломал проверку «нет ошибок».
   const count = (layer) => {
-    try { return map.queryRenderedFeatures({ layers: [layer] }).length; }
-    catch { return -1; }
+    try {
+      if (!map.getLayer(layer)) return -1;
+      return map.queryRenderedFeatures({ layers: [layer] }).length;
+    } catch { return -1; }
   };
+  const hints = [...document.querySelectorAll(".panel-content .hint")].map((el) => el.textContent || "");
   return JSON.stringify({
     rows: document.querySelectorAll(".timeline-row").length,
     routes: count("routes-line"),
@@ -168,7 +173,10 @@ const STATE = `(() => {
     contractors: document.querySelector(".panel-content select")?.options.length || 0,
     playDisabled: document.querySelector(".playback .play")?.disabled,
     basemap: Boolean(document.querySelector(".basemap-toggle")),
-    shiftStartDisabled: document.querySelector(".panel-content input[type=datetime-local]")?.disabled,
+    shiftStartEnabled: document.querySelector(".panel-content input[type=datetime-local]")
+      ? !document.querySelector(".panel-content input[type=datetime-local]").disabled
+      : false,
+    districtHint: hints.find((text) => text.includes("Район")) || "",
   });
 })()`;
 
@@ -236,7 +244,7 @@ const STATE = `(() => {
     check("playback disabled before build", current.playDisabled === true);
     check("contractors loaded", current.contractors === 3, String(current.contractors));
     check("basemap toggle rendered", current.basemap === true);
-    check("shift-start field is honestly disabled", current.shiftStartDisabled === true);
+    check("shift-start field is editable", current.shiftStartEnabled === true);
 
     await cdp.eval(CLICK_BUILD);
     const mup = await waitForState(
@@ -245,17 +253,19 @@ const STATE = `(() => {
     check("MUP build: routes rendered", mup.routes > 0, String(mup.routes));
     check("MUP message is ok", mup.message.includes("Снег 8 см") && mup.messageClass.includes("ok"),
       mup.message);
+    check("MUP message carries the shift start", mup.message.includes("смена"), mup.message);
 
     await cdp.eval(SET_INPUT(".bbox-grid input", 0, "159.0"));
     await sleep(150);
     await cdp.eval(CLICK_BUILD);
-    const bad = await waitForState((s) => s.message.includes("Проверьте bbox"), 10000);
-    check("invalid bbox shows an error", bad.message.includes("Проверьте bbox")
+    const bad = await waitForState(
+      (s) => s.messageClass.includes("err") && s.message.includes("Проверьте"), 10000);
+    check("invalid bbox shows an error", bad.message.includes("Проверьте")
       && bad.messageClass.includes("err"), bad.message);
 
     await cdp.eval(SET_SELECT("dorservice"));
     await sleep(300);
-    const hint = await cdp.eval("document.querySelector('.panel-content .hint')?.textContent || ''");
+    const hint = (await state()).districtHint;
     check("contractor hint updates", hint.includes("Камчатка-Дорсервис"), hint);
     await cdp.eval(CLICK_BUILD);
     const north = await waitForState((s) => s.rows === 9);
@@ -280,10 +290,12 @@ const STATE = `(() => {
     check("heavy snow adds segments", heavy.routes > mup.routes,
       `${mup.routes} -> ${heavy.routes}`);
 
+    const beforePlay = (await state()).clock;
     await cdp.eval('document.querySelector(".playback .play")?.click()');
-    const playing = await waitForState((s) => s.clock !== "00:00", 10000);
+    const playing = await waitForState((s) => s.clock !== beforePlay, 10000);
     await cdp.eval('document.querySelector(".playback .play")?.click()');
-    check("playback advances the clock", playing.clock !== "00:00", playing.clock);
+    check("playback advances the clock", playing.clock !== beforePlay,
+      `${beforePlay} -> ${playing.clock}`);
 
     const errors = cdp.errors.filter((line) => !line.includes("favicon"));
     check("no browser console errors", errors.length === 0, errors.join(" | "));
