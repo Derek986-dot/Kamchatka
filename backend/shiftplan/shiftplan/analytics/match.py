@@ -28,12 +28,85 @@ def _dist_bearing(lat, lon, a, b):
     return math.hypot(x - qx, y - qy), t, (math.degrees(math.atan2(dx, dy)) + 360) % 360
 
 
-def _edge_candidates(point, edges, nodes, radius):
+def _edge_line(edge, nodes):
+    geometry = edge.get("geometry")
+    if isinstance(geometry, (list, tuple)) and len(geometry) >= 2:
+        line = [(float(p[0]), float(p[1])) for p in geometry]
+        if all(math.isfinite(x) and math.isfinite(y) for x, y in line):
+            return line
+    return [nodes[edge["from_node"]], nodes[edge["to_node"]]]
+
+
+class EdgeSpatialIndex:
+    """Uniform metric grid mapping each edge bbox to nearby search cells."""
+    def __init__(self, edges, nodes, *, cell_m=150.0, max_cells_per_edge=4096):
+        self.edges = edges
+        self.cell_m = max(10.0, float(cell_m))
+        coords = list(nodes.values())
+        self.lon0 = sum(p[0] for p in coords) / len(coords) if coords else 0.0
+        self.lat0 = sum(p[1] for p in coords) / len(coords) if coords else 0.0
+        self.mx = 111320.0 * max(abs(math.cos(math.radians(self.lat0))), 1e-6)
+        self.my = 111320.0
+        self.lines = []
+        self.grid = {}
+        self.broad_edges = set()
+        for index, edge in enumerate(edges):
+            line = _edge_line(edge, nodes)
+            self.lines.append(line)
+            points = [self.xy(p) for p in line]
+            min_x = math.floor(min(p[0] for p in points) / self.cell_m)
+            max_x = math.floor(max(p[0] for p in points) / self.cell_m)
+            min_y = math.floor(min(p[1] for p in points) / self.cell_m)
+            max_y = math.floor(max(p[1] for p in points) / self.cell_m)
+            cell_count = (max_x - min_x + 1) * (max_y - min_y + 1)
+            if cell_count > max_cells_per_edge:
+                self.broad_edges.add(index)
+                continue
+            for ix in range(min_x, max_x + 1):
+                for iy in range(min_y, max_y + 1):
+                    self.grid.setdefault((ix, iy), []).append(index)
+
+    def xy(self, point):
+        return ((float(point[0]) - self.lon0) * self.mx,
+                (float(point[1]) - self.lat0) * self.my)
+
+    def nearby(self, lat, lon, radius):
+        x, y = self.xy((lon, lat))
+        min_x = math.floor((x - radius) / self.cell_m)
+        max_x = math.floor((x + radius) / self.cell_m)
+        min_y = math.floor((y - radius) / self.cell_m)
+        max_y = math.floor((y + radius) / self.cell_m)
+        found = set(self.broad_edges)
+        for ix in range(min_x, max_x + 1):
+            for iy in range(min_y, max_y + 1):
+                found.update(self.grid.get((ix, iy), ()))
+        return sorted(found)
+
+
+def _edge_candidates(point, edges, nodes, radius, *, spatial_index=None):
     lat, lon = float(point["lat"]), float(point["lon"])
     out = []
-    for edge in edges:
-        a, b = nodes[edge["from_node"]], nodes[edge["to_node"]]
-        dist, pos, bearing = _dist_bearing(lat, lon, a, b)
+    indexes = spatial_index.nearby(lat, lon, radius) if spatial_index else range(len(edges))
+    for index in indexes:
+        edge = edges[index]
+        line = spatial_index.lines[index] if spatial_index else _edge_line(edge, nodes)
+        seg_lengths = []
+        scale_y, scale_x = 111320.0, 111320.0 * math.cos(math.radians(lat))
+        for a, b in zip(line, line[1:]):
+            seg_lengths.append(math.hypot((b[0] - a[0]) * scale_x,
+                                          (b[1] - a[1]) * scale_y))
+        total_length = sum(seg_lengths)
+        if total_length <= 0:
+            continue
+        best = None
+        prefix = 0.0
+        for (a, b), seg_length in zip(zip(line, line[1:]), seg_lengths):
+            dist, fraction, bearing = _dist_bearing(lat, lon, a, b)
+            position = (prefix + fraction * seg_length) / total_length
+            if best is None or dist < best[0]:
+                best = (dist, position, bearing)
+            prefix += seg_length
+        dist, pos, bearing = best
         if dist <= radius:
             heading = point.get("heading_deg")
             delta = 0 if heading in (None, "") else abs((float(heading)-bearing+180)%360-180)
@@ -63,7 +136,7 @@ def split_fragments(points, *, gap_s=60.0, max_speed_kmh=180.0):
     return fragments, gaps
 
 
-def match_track(points, graph, *, profile=None):
+def match_track(points, graph, *, profile=None, spatial_index=None):
     """Return fragments and observed directed edge passages.
 
     ``points`` are normalized GPS rows; ``graph`` is the snapshot graph object.
@@ -73,11 +146,15 @@ def match_track(points, graph, *, profile=None):
     fragments, gaps = split_fragments(points, gap_s=float(profile.get("gap_s", 60)), max_speed_kmh=float(profile.get("max_speed_kmh", 180)))
     nodes = {n["id"]: (float(n["lon"]), float(n["lat"])) for n in graph.get("nodes", [])}
     edges = graph.get("edges", [])
+    if spatial_index is None:
+        spatial_index = EdgeSpatialIndex(
+            edges, nodes, cell_m=float(profile.get("spatial_cell_m", 150.0)))
     passages, fragment_out, stops = [], [], []
     for fi, frag in enumerate(fragments):
         matched = []
         for p in frag:
-            cand = _edge_candidates(p, edges, nodes, radius)
+            cand = _edge_candidates(p, edges, nodes, radius,
+                                    spatial_index=spatial_index)
             if cand:
                 # Heading rejects an implausible reverse-direction match when
                 # there is a viable forward candidate.

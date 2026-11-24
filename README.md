@@ -69,12 +69,28 @@ cmake --build backend/hgs/core/build --config Release
 ## City-адаптер
 
 ```bat
-python backend/city_map.py data/maps/graph_city_data.js ^
-  data/examples/city_map_scenario_smoke.json out/input_city.json --diag out/diag.json
+git lfs install
+git lfs pull --include="data/maps/graph_city_data.js"
+cd backend/shiftplan
+python -m shiftplan.city_map ../../data/maps/graph_city_data.js ^
+  ../../data/examples/city_map_scenario_smoke.json out/input_city.json ^
+  --signals ../../data/maps/signals_osm.js ^
+  --signals ../../data/maps/signals_ksodd.js --diag out/diag.json
+python -m shiftplan.cli out/input_city.json out/plan_city.json ^
+  --engine swgi --snapshot out/snapshot_city.json
 ```
 
-Затем обычный CLI или API. Поддерживается `graph_city_data.js` с обёрткой
-`window.GRAPH_DATA=...;` и чистый JSON.
+Если Git LFS не установлен, скачайте граф с проверкой SHA-256 командой
+`python scripts/fetch_city_map.py --dest data/maps/graph_city_data.js` (нужен
+`gh auth login` или `GH_TOKEN`). Граф обрабатывается одним загрузчиком для JSON и
+`window.GRAPH_DATA=...;`; есть проверки схемы, геометрии и адресные ошибки.
+Светофоры привязываются к ближайшему узлу, а несопоставленные точки видны в
+`diag.signals`.
+
+Просмотрщик `frontend/city-map.html` не загружает 50 МБ при открытии страницы.
+Откройте его через локальный сервер (`python -m http.server 8000` из корня),
+затем нажмите «Загрузить карту города»; загрузка и JSON-разбор идут в Web
+Worker. Можно выбрать локальный файл вручную.
 
 ## Проверки
 
@@ -89,8 +105,9 @@ cd ..\..\frontend && node test/smoke.js && node test/api-smoke.js && node test/d
 ## Ограничения текущей сборки
 
 - API — локальный пилот без auth; не выставлять в интернет.
-- В `data/` лежит большой городской граф (~52 МБ).
+- Городской граф (~50 МБ) хранится в Git LFS; в обычных CI jobs LFS не скачивается.
 - Excel пока не сохраняет `calibration_profile` (F-07).
-- City-пайплайн пока не выпускает snapshot без `meta.scale_start_utc` (F-05).
+- City-пайплайн передаёт `zone/tz/scale_start_utc`; для snapshot поле
+  `scale_start_utc` обязательно и проверяется до расчёта.
 - Старый анализ и подробный контракт данных — в `docs/PROJECT_ANALYSIS.md` и
   `docs/legacy/`.

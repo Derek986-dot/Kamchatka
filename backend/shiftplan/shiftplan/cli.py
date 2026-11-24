@@ -23,6 +23,7 @@ UTC-границы шкалы, машины, движок (build ID HGS, seed, �
 import argparse
 import json
 import os
+import shutil
 import sys
 import tempfile
 
@@ -31,6 +32,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from shiftplan.hgs_plows import HgsError  # noqa: E402
 from shiftplan.model import load_problem  # noqa: E402
 from shiftplan.plan import build_plan  # noqa: E402
+from shiftplan.snapshot import (SnapshotError, issue_snapshot, validate_store,
+                                validate_snapshot_input)  # noqa: E402
 
 
 def _load_input(path):
@@ -45,6 +48,72 @@ def _load_input(path):
         xlsx_io.import_xlsx(path, json_path)
         return load_problem(json_path)
     return load_problem(path)
+
+
+def _stage_json(target, value):
+    directory = os.path.dirname(os.path.abspath(target))
+    os.makedirs(directory, exist_ok=True)
+    fd, staged = tempfile.mkstemp(prefix=".shiftplan-", suffix=".tmp",
+                                  dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(value, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+    except Exception:
+        try:
+            os.unlink(staged)
+        except OSError:
+            pass
+        raise
+    return staged
+
+
+def _stage_existing_file(target):
+    directory = os.path.dirname(os.path.abspath(target))
+    os.makedirs(directory, exist_ok=True)
+    fd, staged = tempfile.mkstemp(prefix=".shiftplan-", suffix=".tmp",
+                                  dir=directory)
+    os.close(fd)
+    if os.path.exists(target):
+        shutil.copy2(target, staged)
+    else:
+        os.unlink(staged)
+    return staged
+
+
+def _commit_outputs(staged_targets):
+    """Replace one or more outputs; restore prior files if a later replace fails."""
+    backups, committed = {}, []
+    rollback_failed = False
+    try:
+        for _, target in staged_targets:
+            if os.path.exists(target):
+                backups[target] = _stage_existing_file(target)
+        for staged, target in staged_targets:
+            os.replace(staged, target)
+            committed.append(target)
+    except Exception:
+        for target in reversed(committed):
+            backup = backups.get(target)
+            try:
+                if backup:
+                    os.replace(backup, target)
+                    backups.pop(target, None)
+                elif os.path.exists(target):
+                    os.unlink(target)
+            except OSError:
+                # Preserve backup for manual recovery if the filesystem itself
+                # refuses rollback; the original exception remains actionable.
+                rollback_failed = True
+        raise
+    finally:
+        for staged, _ in staged_targets:
+            if os.path.exists(staged):
+                os.unlink(staged)
+        if not rollback_failed:
+            for backup in backups.values():
+                if os.path.exists(backup):
+                    os.unlink(backup)
 
 
 def main(argv=None):
@@ -69,19 +138,42 @@ def main(argv=None):
 
     try:
         problem = _load_input(args.input)
+        if args.snapshot:
+            validate_snapshot_input(problem)
         plan = build_plan(problem, engine=args.engine, hgs_binary=args.hgs,
                           hgs_time_limit_s=args.hgs_time_limit,
                           hgs_seed=args.hgs_seed)
-    except (HgsError, ValueError, OSError) as e:
+    except (HgsError, SnapshotError, ValueError, OSError) as e:
         print(f"ошибка: {e}", file=sys.stderr)
         return 2
 
-    out_dir = os.path.dirname(os.path.abspath(args.output))
-    if out_dir and not os.path.isdir(out_dir):
-        os.makedirs(out_dir)
-    with open(args.output, "w", encoding="utf-8") as f:
-        json.dump(plan, f, ensure_ascii=False, indent=2)
-        f.write("\n")
+    staged_plan = None
+    staged_snapshot = None
+    try:
+        if args.snapshot:
+            if os.path.abspath(args.snapshot) == os.path.abspath(args.output):
+                raise ValueError("--snapshot и output должны быть разными файлами")
+            staged_snapshot = _stage_existing_file(args.snapshot)
+            staged_plan = _stage_json(args.output, plan)
+            store, appended = issue_snapshot(
+                staged_snapshot, problem, plan, engine=args.engine,
+                issued_at_utc=args.issued_at_utc, hgs_binary=args.hgs,
+                hgs_time_limit_s=args.hgs_time_limit, hgs_seed=args.hgs_seed)
+            validate_store(store)
+            _commit_outputs([(staged_plan, args.output),
+                             (staged_snapshot, args.snapshot)])
+            staged_plan = staged_snapshot = None
+        else:
+            staged_plan = _stage_json(args.output, plan)
+            _commit_outputs([(staged_plan, args.output)])
+            staged_plan = None
+    except (SnapshotError, OSError, ValueError) as e:
+        print(f"ошибка сохранения результата: {e}", file=sys.stderr)
+        return 2
+    finally:
+        for staged in (staged_plan, staged_snapshot):
+            if staged and os.path.exists(staged):
+                os.unlink(staged)
 
     m = plan["metrics"]["total"]
     print(f"plan written: {args.output} (engine={args.engine})")
@@ -91,15 +183,6 @@ def main(argv=None):
           f"unreachable={m['unreachable']} makespan={m['makespan_s']} s")
 
     if args.snapshot:
-        from shiftplan.snapshot import SnapshotError, issue_snapshot
-        try:
-            store, appended = issue_snapshot(
-                args.snapshot, problem, plan, engine=args.engine,
-                issued_at_utc=args.issued_at_utc, hgs_binary=args.hgs,
-                hgs_time_limit_s=args.hgs_time_limit, hgs_seed=args.hgs_seed)
-        except SnapshotError as e:
-            print(f"ошибка снимка: {e}", file=sys.stderr)
-            return 2
         ver = store["versions"][-1]
         print(f"snapshot written: {args.snapshot} "
               f"({len(store['versions'])} версий; "

@@ -6,7 +6,7 @@
 ```text
 data/
 ├── maps/
-│   ├── graph_city_data.js     городской граф, 52 МБ, window.GRAPH_DATA={...};
+│   ├── graph_city_data.js     городской граф в Git LFS, window.GRAPH_DATA={...};
 │   ├── signals_osm.js         точки светофоров OSM
 │   └── signals_ksodd.js       адресный перечень КСОДД (без координат)
 └── examples/
@@ -38,7 +38,16 @@ data/
 | `filter` | drivable-классы OSM; parking aisles и driveways исключены |
 | `scope` | дороги Петропавловска-Камчатского, крупнейшая связная компонента; Вилючинск/Рыбачий исключены |
 | `slope_pct` | OSM `incline`, иначе локальный градиент DEM Copernicus GLO-90 (90 м) |
-| Объём | 39 023 узла / 81 510 направленных дуг, ~50 МБ |
+| Объём | 39 023 узла / 81 508 направленных дуг, ~50 МБ |
+
+`graph_city_data.js` хранится в Git LFS. Обычные CI jobs получают указатель
+LFS и не скачивают данные карты; city job включает `lfs: true`. Для локальной
+загрузки без установленного Git LFS используйте fallback (нужна авторизация
+в приватном GitHub-репозитории через `gh auth login` или `GH_TOKEN`):
+
+```bat
+python scripts/fetch_city_map.py --dest data/maps/graph_city_data.js
+```
 
 Чего в репозитории нет и что нужно уточнить перед публикацией:
 
@@ -61,7 +70,14 @@ data/
 window.GRAPH_DATA={...};
 ```
 
-`backend/city_map.py` срезает префикс текстово и парсит JSON. JS не исполняется.
+Каноническая реализация — `backend/shiftplan/shiftplan/city_graph.py`;
+`backend/city_map.py` и `shiftplan.city_map` — CLI/совместимые оболочки. JS не
+исполняется: префикс срезается, остаток разбирается как JSON.
+
+Валидатор требует уникальные ID, координаты WGS84, существующие `u/v`,
+положительный `length_m`, положительные `lanes`/`width_m` при их наличии,
+корректный `oneway` (`bool` или `yes/no`) и минимум две точки в заданной
+`geometry`. Две нулевые дуги исходной OSM-выгрузки удалены из экспорта.
 
 Схема:
 
@@ -99,7 +115,7 @@ window.GRAPH_DATA={...};
 | `edges[].lanes` | integer | нет | всего полос |
 | `edges[].lanes_dir` | integer | нет | полос в направлении; `0/null` — общая |
 | `edges[].width_m` | number | да | полная ширина, м |
-| `edges[].length_m` | number | да | длина, м; `<=0` отбрасывается |
+| `edges[].length_m` | number | да | конечная положительная длина, м |
 | `edges[].slope_pct` | number | нет | уклон, % |
 | `edges[].priority` | integer | нет | 1/2/3, по умолчанию 3 |
 | `edges[].geometry` | array<[number,number]> | нет | полилиния WGS84 |

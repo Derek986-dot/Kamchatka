@@ -368,12 +368,13 @@ CLI дополнительно пишет версионируемый сним�
 |---|---|
 | `store_schema` | `"shiftplan-snapshot-store/1"` |
 | `zone` | зона (`meta.zone` или `meta.name` входа) |
-| `graph` | `version` + копия `nodes`/`edges` (все рёбра, включая `required=false`) |
+| `graph` | `graph_schema_version="city-graph/1"`, `version` + копия `nodes`/`edges` с `geometry` (все рёбра, включая `required=false`) |
 | `versions` | список версий плана, по возрастанию выдачи |
 
 `graph.version` — sha1 по топологии, геометрии и классификации (id узлов/
 координаты; у рёбер `id, from_node, to_node, length_m, lanes, width_m,
-slope_pct, priority`). Снежное состояние (`snow_cm`) и правило обслуживания
+slope_pct, priority, geometry`). Старые снимки без `graph_schema_version` и
+`geometry` остаются читаемыми. Снежное состояние (`snow_cm`) и правило обслуживания
 (`required`) в версию графа не входят — они относятся к профилю стоимостей,
 поэтому перевыдача после изменения заданий/снега сохраняет ту же версию графа.
 

@@ -755,6 +755,16 @@ _Обновлено: развёрнутая карточка (что/как/пр
 **Этап:** M5 · P1 · закрывает F-23 · зависит от MAP-03/04/05/07
 **Файлы:** `backend/shiftplan/tests/`, `frontend/test/`, `.github/workflows/ci.yml`
 
+| Дефект | Проверка в ветке `fix/track-map-issues` |
+| --- | --- |
+| F-02 | `test_city_map.py`: чтение JSON и JS-обёртки одним загрузчиком |
+| F-05 | `test_snapshot.py`: city→plan→snapshot, предварительная проверка времени и сохранение старого результата при ошибке |
+| F-09 | `test_city_map.py`, `test_snapshot.py`, `test_match_spatial.py`: полилинии в работе, снимке и GPS |
+| F-10 | `bench_match.py`: полный граф и 100 GPS-точек, поиск до 1 с после построения индекса |
+| F-11 | `test_compare_regressions.py`: существующая проверка уникальности `step_id` |
+| F-14/F-19 | `frontend/test/city-map-performance.js`: разбор 50 тыс. рёбер; `city-map-static.js`: отложенная загрузка; city job получает LFS |
+| F-23 | `test_city_map.py`: ошибки структуры графа; city job проверяет полный городской файл и снимок |
+
 ### Что сделать
 - Каждый дефект по карте/GPS закрыт тестом или явным решением «не делаем» с причиной.
 - CI должен ловить поломку JS-обёртки, city→snapshot, геометрии и матчера.

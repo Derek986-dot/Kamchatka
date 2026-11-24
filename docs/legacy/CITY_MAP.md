@@ -1,36 +1,41 @@
-# city_map.py — адаптер карты во входной JSON планировщика смены
+# City-map adapter
 
-Автономный конвертер данных: граф города из этого репозитория
-(`graph_city_data.js`, обёртка `window.GRAPH_DATA={...};`, либо чистый JSON с
-теми же `nodes`/`edges`) плюс сценарий смены (техника, полигон, точки,
-светофоры, снег, отбор обслуживаемых рёбер) -> один входной JSON по контракту
-`CONTRACT.md` §1 (`meta`/`nodes`/`edges`/`traffic_lights`/`load_points`/
-`dump`/`vehicles`).
+`shiftplan.city_graph` is the single implementation for turning the city graph and a shift scenario into planner input. `shiftplan.city_map` and `backend/city_map.py` are CLI and compatibility wrappers. The loader accepts JSON and the `window.GRAPH_DATA={...};` wrapper without executing JavaScript.
 
-Зависимостей нет: только стандартная библиотека Python 3. JS не исполняется —
-обёртка `window.GRAPH_DATA=` срезается текстово, дальше обычный `json.loads`.
+## Run
 
-## Запуск
-
+```bat
+cd backend\shiftplan
+python -m shiftplan.city_map ..\..\data\maps\graph_city_data.js ^
+  ..\..\data\examples\city_map_scenario_smoke.json out\input_city.json ^
+  --diag out\diag_city.json ^
+  --signals ..\..\data\maps\signals_osm.js ^
+  --signals ..\..\data\maps\signals_ksodd.js
+python -m shiftplan.cli out\input_city.json out\plan_city.json ^
+  --engine swgi --snapshot out\snapshot_city.json
 ```
-python city_map.py graph_city_data.js examples/city_map_scenario_smoke.json out.json --diag out.diag.json
+
+The root compatibility command is:
+
+```bat
+python backend\city_map.py data\maps\graph_city_data.js ^
+  data\examples\city_map_scenario_smoke.json out\input_city.json
 ```
 
-Аргументы:
+The city CLI accepts `--snow-cm`, `--bbox`, `--edges-file`, repeatable
+`--signals FILE`, `--signal-radius-m`, `--zone`, `--tz`, `--scale-start-utc`,
+and `--diag`. Signals may be JS arrays, JSON arrays, GeoJSON points, or CSV.
+Coordinate points snap to the nearest graph node within 30 m by default;
+duplicates collapse by node. Delay is explicit `avg_delay_s`, else `cycle_s/2`,
+else 20 s. Unmatched items (including KSODD address rows without coordinates)
+are reported in `diag.signals`.
 
-- `graph` — `graph_city_data.js` (обёртка `window.GRAPH_DATA=...;`) или чистый JSON графа;
-- `scenario` — JSON сценария: `meta` (`priority_weights` обязательны,
-  `snow_cm` — если не задан `--snow-cm`), `vehicles` (`plows`/`loaders`/
-  `trucks`), `dump`, опц. `load_points`/`traffic_lights`, `required`
-  (`{"edges": [id, ...]}` или `{"bbox": [minlon,minlat,maxlon,maxlat]}` —
-  весь город автоматически не обслуживается);
-- `--snow-cm N` — высота снега, см (перекрывает `meta.snow_cm`);
-- `--bbox ...` / `--edges-file FILE` — отбор required вместо секции сценария;
-- `--diag PATH` — JSON-диагностика адаптации.
+The graph validator checks unique node/edge IDs, WGS84 coordinates, valid edge
+endpoints, positive lengths/lanes/widths, valid `oneway`, and optional polyline
+geometry. Invalid edges report their ID and field. Use `data/README.md` for the
+schema and Git LFS fallback instructions for the large graph.
 
-Узловые ссылки сценария — id узлов графа (строки или числа). Семантика ширин
-направлений, отбора required и общих полос — в docstring `city_map.py` и в
-`CONTRACT.md` §8.
-
-Пример сценария: `examples/city_map_scenario_smoke.json` (микрозона в центре,
-bbox-отбор, 2 плуга / 1 погрузчик / 2 самосвала, снег 8 см).
+The planner requires `meta.scale_start_utc` when `--snapshot` is requested.
+Pass `zone`, `tz`, and `scale_start_utc` in the scenario's `meta` or via the
+city CLI. Plan and snapshot files are staged and validated before either final
+path is replaced; a failed second replacement restores the first output.

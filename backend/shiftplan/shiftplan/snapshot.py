@@ -39,6 +39,7 @@ SNAPSHOT_SCHEMA = "shiftplan-snapshot/1"
 STORE_SCHEMA = "shiftplan-snapshot-store/1"
 PLANNER_VERSION = "shiftplan/1"
 DEFAULT_TZ = "Asia/Kamchatka"
+GRAPH_SCHEMA_VERSION = "city-graph/1"
 HGS_PARAMS = {"pop_min": 25, "pop_gen": 40, "max_iter_no_improve": 20000}
 _TIME_CMP_DIGITS = 3
 
@@ -72,7 +73,7 @@ def _digest(obj):
 # профилю стоимостей/заданий; рёбра с required=false остаются в графе для
 # маршрутов и снабжаются упорядоченными edge_ids в шагах движения.
 _GRAPH_FIELDS = ("id", "from_node", "to_node", "length_m", "lanes",
-                 "width_m", "slope_pct", "priority")
+                 "width_m", "slope_pct", "priority", "geometry")
 
 
 def graph_fingerprint(problem):
@@ -91,8 +92,9 @@ def graph_payload(problem):
              for n in sorted(problem.data["nodes"], key=lambda x: int(x["id"]))]
     edges = [{f: e.get(f) for f in _GRAPH_FIELDS}
              for e in sorted(problem.edges, key=lambda x: str(x["id"]))]
-    return {"version": graph_fingerprint(problem), "nodes": nodes,
-            "edges": edges}
+    return {"version": graph_fingerprint(problem),
+            "graph_schema_version": GRAPH_SCHEMA_VERSION,
+            "nodes": nodes, "edges": edges}
 
 
 def cost_profile_fingerprint(problem):
@@ -136,6 +138,14 @@ def _parse_utc(value, field):
         raise SnapshotError(
             f"meta.{field} не разобран как ISO 8601 со смещением: {value!r}")
     return dt
+
+
+def validate_snapshot_input(problem):
+    """Validate snapshot prerequisites before expensive planning starts."""
+    _parse_utc(problem.meta.get("scale_start_utc"), "scale_start_utc")
+    if problem.meta.get("tz") is not None and not str(problem.meta["tz"]).strip():
+        raise SnapshotError("meta.tz не может быть пустым")
+    return True
 
 
 def _iso(dt):
@@ -415,9 +425,20 @@ def validate_store(store):
     versions = store.get("versions")
     if not isinstance(versions, list) or not versions:
         raise SnapshotError("versions отсутствует или пуст")
-    edge_by_id = {e["id"]: e for e in store["graph"]["edges"]}
-    if len(edge_by_id) != len(store["graph"]["edges"]):
+    graph = store.get("graph")
+    if not isinstance(graph, dict) or not isinstance(graph.get("edges"), list):
+        raise SnapshotError("graph.edges отсутствует или не является массивом")
+    graph_schema = graph.get("graph_schema_version")
+    if graph_schema not in (None, GRAPH_SCHEMA_VERSION):
+        raise SnapshotError(f"неподдерживаемая graph_schema_version: {graph_schema!r}")
+    edge_by_id = {e["id"]: e for e in graph["edges"]}
+    if len(edge_by_id) != len(graph["edges"]):
         raise SnapshotError("дублирующиеся id рёбер в графе снимка")
+    for edge in graph["edges"]:
+        geometry = edge.get("geometry")
+        if geometry is not None and (not isinstance(geometry, list) or
+                                     len(geometry) < 2):
+            raise SnapshotError(f"ребро {edge['id']!r}: geometry должна содержать минимум 2 точки")
 
     known_steps = set()
     asg_ids = []
