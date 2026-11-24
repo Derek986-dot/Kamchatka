@@ -37,12 +37,13 @@ Kamchatka-main/
 │   │   ├── tests/            pytest
 │   │   ├── xlsx_io.py
 │   │   └── make_input.py
-│   ├── city_map.py           канонический адаптер «граф + сценарий -> input.json»
+│   ├── city_map.py           тонкий CLI к shiftplan/city_graph.py
 │   └── hgs/                  C++17 HGS (core) + harness
 │
 ├── frontend/
 │   ├── index.html            диспетчерская панель
 │   ├── city-map.html         canvas-просмотрщик городского графа
+│   ├── city-map-worker.js    загрузка/разбор карты в Web Worker
 │   ├── js/                   util/gps/map/api/plan/analytics/app + demo data
 │   ├── css/
 │   └── test/                 node smoke/dom tests
@@ -234,8 +235,8 @@ calibration.fit_profile / approve_profile
 - Планирование под глобальным `PLAN_LOCK` (один CPU-тяжёлый расчёт за раз).
 - SQLite-аналитика (`analytics/web.py`) — отдельный локальный пилот; см. F-13
   в `docs/PROJECT_ANALYSIS.md` (потокобезопасность требует доработки).
-- Секреты не хранить в репозитории; ключ в `opencode.json` — внешний
-  workspace-файл, требует ротации (F-01).
+- Секреты не хранить в репозитории; ключ в `opencode.json` берётся из
+  env-переменной `POLZA_API_KEY`; старый ключ подлежит отзыву (F-01).
 
 ## 9. Решения (ADR-кратко)
 
@@ -254,13 +255,16 @@ calibration.fit_profile / approve_profile
 
 См. `docs/PROJECT_ANALYSIS.md` (F-01…F-23). Для текущей сборки важны:
 
-- F-02/F-06: две копии `city_map`; канонической считается `backend/city_map.py`,
-  пакетная копия пока остаётся для тестов.
-- F-03: тесты без HGS дают errors/failed; это не регресс сборки.
-- F-04: Python 3.10 `...Z`; используйте 3.11+.
-- F-05: city -> snapshot требует `meta.scale_start_utc`.
-- F-07: Excel теряет `calibration_profile`.
-- F-09/F-10: геометрия и производительность GPS-матчера.
+Закрыто в 0.1.0: F-02/F-06 (один `city_graph.py`), F-03 (skip без HGS),
+F-04 (`Z`-время), F-05 (city → snapshot), F-07 (Excel сохраняет калибровку),
+F-09/F-10 в плане/снимке/матчере (полилинии + пространственный индекс),
+F-19 (граф в Git LFS). Остаётся:
+
+- F-01: ключ Polza ждёт отзыва/ротации (в конфиге уже только env).
+- F-09 (остаток): Excel не переносит `geometry` рёбер.
+- F-13/F-14: `analytics/web.py` (потоки/XSS/импорт) и SVG-карта основного UI
+  для 81k рёбер (`WEB-08`, `WEB-05`); `city-map.html` уже на canvas + worker.
+- F-16…F-18: документация/линт/полнота CI (`WEB-09`, `WEB-10`, `WEB-11`).
 
 ## 11. Как расширять
 

@@ -11,33 +11,44 @@
 
 ## 1. Сводная таблица
 
+
+> Источник правды по статусам — GitHub issues и Project-доска. Таблица ниже
+> синхронизирована на 2026-11-24 (после влития карты и релиза 0.1.0).
 | ID | Предмет | Этап | Pri | Статус | Задача | Зависит | Findings |
 |---|---|---|---|---|---|---|---|
-| MAP-01 | Карта | M0 | P1 | todo | Инвентаризация источников карты | — | — |
-| MAP-02 | Карта | M1 | P1 | todo | JSON-схема и валидатор городского графа | MAP-01 | F-09 |
-| MAP-03 | Карта | M2 | P0 | todo | Канонический city_map с JS-обёрткой | MAP-02 | T-02, F-02, F-06 |
-| MAP-04 | Карта | M3 | P0 | todo | City → snapshot: meta + атомарная запись | MAP-03 | T-05, F-05, F-20 |
-| MAP-05 | Карта | M3 | P1 | todo | Polyline-геометрия рёбер end-to-end | MAP-03 | T-08, F-09 |
-| MAP-06 | Карта | M3 | P1 | todo | Snapshot хранит geometry и версию схемы | MAP-04, MAP-05 | F-09 |
-| MAP-07 | Карта | M4 | P1 | todo | Пространственный индекс GPS-матчера | MAP-05 | T-09, F-10 |
-| MAP-08 | Карта | M4 | P2 | todo | Светофоры signals_osm/ksodd в роутере | MAP-02 | — |
-| MAP-09 | Карта | M6 | P2 | todo | 52 МБ граф: LFS/артефакт/генератор | — | T-19, F-19 |
-| MAP-10 | Карта | M5 | P1 | todo | Regression-тесты карты и GPS | MAP-03,04,05,07 | F-23 |
-| ALG-01 | Алгоритм | M0 | P1 | todo | Модель задачи, KPI и ограничения | — | — |
-| ALG-02 | Алгоритм | M1 | P2 | todo | Семантика `truck.shift_end_s` | ALG-01 | T-17, F-21 |
-| ALG-03 | Алгоритм | M2 | P0 | todo | Тесты без HGS (fixture/marker/swgi) | — | T-03, F-03 |
-| ALG-04 | Алгоритм | M2 | P0 | todo | Совместимость Python 3.10 (`Z`-время) | — | T-04, F-04 |
-| ALG-05 | Алгоритм | M3 | P1 | todo | Excel roundtrip сохраняет калибровку | ALG-03 | T-06, F-07 |
-| ALG-06 | Алгоритм | M3 | P1 | todo | Параметризовать target edges в simulate | ALG-01 | T-07, F-08 |
-| ALG-07 | Алгоритм | M3 | P1 | todo | Идентичность заданий в compare/audit | ALG-03 | T-10, F-11 |
-| ALG-08 | Алгоритм | M4 | P1 | todo | HGS и не-ASCII пути Windows | ALG-03 | T-11, F-12 |
-| ALG-09 | Алгоритм | M4 | P1 | todo | Валидация HGS: таймауты, ошибки, качество | ALG-03, ALG-08 | F-20 |
-| ALG-10 | Алгоритм | M5 | P2 | todo | Упаковка: pyproject, extras, lock | ALG-03 | T-18, F-22 |
-| ALG-11 | Алгоритм | M5 | P2 | todo | Развести пакеты `analytics` | — | T-20, F-15 |
-| ALG-12 | Алгоритм | M5 | P1 | todo | Приёмочные и нагрузочные тесты алгоритма | ALG-06, ALG-09 | F-23 |
-| WEB-01 | Сайт | M0 | P1 | todo | Пользовательские сценарии, роли, приёмка | — | — |
+| MAP-01 | Карта | M0 | P1 | done | Инвентаризация источников карты | — | — |
+| MAP-02 | Карта | M1 | P1 | done | JSON-схема и валидатор городского графа | MAP-01 | F-09 |
+| MAP-03 | Карта | M2 | P0 | done | Канонический city_map с JS-обёрткой | MAP-02 | T-02, F-02, F-06 |
+| MAP-04 | Карта | M3 | P0 | done | City → snapshot: meta + атомарная запись | MAP-03 | T-05, F-05, F-20 |
+| MAP-05 | Карта | M3 | P1 | done | Polyline-геометрия рёбер end-to-end | MAP-03 | T-08, F-09 |
+| MAP-06 | Карта | M3 | P1 | done | Snapshot хранит geometry и версию схемы | MAP-04, MAP-05 | F-09 |
+| MAP-07 | Карта | M4 | P1 | done | Пространственный индекс GPS-матчера | MAP-05 | T-09, F-10 |
+| MAP-08 | Карта | M4 | P2 | done | Светофоры signals_osm/ksodd в роутере | MAP-02 | — |
+| MAP-09 | Карта | M6 | P2 | done | 52 МБ граф: LFS/артефакт/генератор | — | T-19, F-19 |
+| MAP-10 | Карта | M5 | P1 | done | Regression-тесты карты и GPS | MAP-03,04,05,07 | F-23 |
+| ALG-01 | Алгоритм | M0 | P1 | done | Модель задачи, KPI и ограничения | — | — |
+| ALG-02 | Алгоритм | M1 | P2 | done | Семантика `truck.shift_end_s` | ALG-01 | T-17, F-21 |
+| ALG-03 | Алгоритм | M2 | P0 | done | Тесты без HGS (fixture/marker/swgi) | — | T-03, F-03 |
+| ALG-04 | Алгоритм | M2 | P0 | done | Совместимость Python 3.10 (`Z`-время) | — | T-04, F-04 |
+| ALG-05 | Алгоритм | M3 | P1 | done | Excel roundtrip сохраняет калибровку | ALG-03 | T-06, F-07 |
+| ALG-06 | Алгоритм | M3 | P1 | done | Параметризовать target edges в simulate | ALG-01 | T-07, F-08 |
+| ALG-07 | Алгоритм | M3 | P1 | done | Идентичность заданий в compare/audit | ALG-03 | T-10, F-11 |
+| ALG-08 | Алгоритм | M4 | P1 | done | HGS и не-ASCII пути Windows | ALG-03 | T-11, F-12 |
+| ALG-09 | Алгоритм | M4 | P1 | done | Валидация HGS: таймауты, ошибки, качество | ALG-03, ALG-08 | F-20 |
+| ALG-10 | Алгоритм | M5 | P2 | done | Упаковка: pyproject, extras, lock | ALG-03 | T-18, F-22 |
+| ALG-11 | Алгоритм | M5 | P2 | done | Развести пакеты `analytics` | — | T-20, F-15 |
+| ALG-12 | Алгоритм | M5 | P1 | done | Приёмочные и нагрузочные тесты алгоритма | ALG-06, ALG-09 | F-23 |
+| ALG-13 | Алгоритм | M4 | P1 | done | Контракт операторского цикла «разбор → калибровка» | — | F-23 |
+| ALG-14 | Алгоритм | M4 | P1 | done | Хранилище наблюдений и решений оператора | ALG-13 | F-23 |
+| ALG-15 | Алгоритм | M4 | P1 | done | Покрытие смены: missing/extra/repeat по (edge, pass) | ALG-14 | F-23 |
+| ALG-16 | Алгоритм | M5 | P1 | done | Кандидат калибровки: сформировать/одобрить/откатить | ALG-14, ALG-15 | F-23 |
+| ALG-17 | Алгоритм | M4 | P1 | done | CLI и API операторского цикла end-to-end | ALG-13…16 | F-23 |
+| ALG-18 | Алгоритм | M4 | P1 | done | Edge policy: веса, скипы и формат | ALG-17 | F-23 |
+| ALG-19 | Алгоритм | M4 | P1 | done | Router/SWGI/HGS: cost vs duration и веса задач | ALG-18 | F-23 |
+| ALG-20 | Алгоритм | M5 | P1 | done | Обучение edge policy по подтверждённым событиям | ALG-18, ALG-19 | F-23 |
+| WEB-01 | Сайт | M0 | P1 | done | Пользовательские сценарии, роли, приёмка | — | — |
 | WEB-02 | Сайт | M1 | P1 | todo | UX/дизайн диспетчерской и city-map | WEB-01 | — |
-| WEB-03 | Сайт | M1 | P1 | todo | Зафиксировать HTTP API контракт | WEB-01 | — |
+| WEB-03 | Сайт | M1 | P1 | done | Зафиксировать HTTP API контракт | WEB-01 | — |
 | WEB-04 | Инфра | M0 | P0 | in-progress | Репозиторий, метки, milestones, доска | — | — |
 | WEB-05 | Сайт | M4 | P1 | todo | Большой граф в UI: canvas/LOD/culling | WEB-02 | T-13, F-14 |
 | WEB-06 | Сайт | M4 | P2 | todo | Frontend-аналитика: без XSS/CSV-инъекций | WEB-03 | F-13 |
@@ -46,9 +57,11 @@
 | WEB-09 | Сайт | M5 | P2 | todo | Docs source of truth по entry points | — | T-14, F-16 |
 | WEB-10 | Инфра | M6 | P2 | todo | CI: web/city/lint/python-matrix | ALG-03, MAP-03 | T-16, F-18 |
 | WEB-11 | Инфра | M6 | P2 | todo | Cleanup: мёртвый код, ruff/vulture | ALG-11 | T-15, F-17 |
-| WEB-12 | Инфра | M6 | P1 | todo | Релиз: версия, запуск, чеклист | WEB-10, MAP-04, ALG-10 | — |
+| WEB-12 | Инфра | M6 | P1 | done | Релиз: версия, запуск, чеклист | WEB-10, MAP-04, ALG-10 | — |
 | WEB-13 | Инфра | M7 | P2 | todo | Post-release: мониторинг и поддержка | WEB-12 | — |
-| WEB-14 | Инфра | M1 | P2 | todo | Onboarding, CONTRIBUTING, шаблоны | WEB-04 | — |
+| WEB-14 | Инфра | M1 | P2 | done | Onboarding, CONTRIBUTING, шаблоны | WEB-04 | — |
+| WEB-15 | Сайт | M6 | P2 | todo | Operator dashboard v1: очередь, решения, калибровка | WEB-12 | F-13 |
+| WEB-16 | Сайт | M6 | P2 | todo | UI: политика рёбер и объяснение изменений | WEB-15 | F-13 |
 
 ## 2. Карта (MAP)
 
