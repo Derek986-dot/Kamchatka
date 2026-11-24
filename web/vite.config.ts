@@ -1,6 +1,11 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
+// Куда проксировать /api и /data. Переопределяется переменной окружения —
+// так SPA можно поднять против backend на другом порту (например, если 8080
+// занят другим процессом).
+const apiTarget = process.env.VITE_API_TARGET || "http://127.0.0.1:8080";
+
 export default defineConfig({
   plugins: [react()],
   optimizeDeps: {
@@ -16,8 +21,8 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
-      "/api": "http://127.0.0.1:8080",
-      "/data": "http://127.0.0.1:8080",
+      "/api": apiTarget,
+      "/data": apiTarget,
     },
   },
   build: { outDir: "dist" },

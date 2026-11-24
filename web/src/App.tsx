@@ -106,10 +106,14 @@ export function App() {
     if (!result) throw new Error("backend не вернул план");
 
     const loaded = vehiclesFromPlan(result.plan);
+    // Демо-генератор отдаёт dump/load_points на верхнем уровне, а конвейерный
+    // план (/api/plan) — внутри meta. Читаем оба варианта, иначе при переходе
+    // на /api/plan карта молча теряла полигон и точки погрузки.
+    const meta = result.plan.meta ?? {};
     setVehicles(loaded);
-    setDump(result.plan.dump ?? null);
-    setDepot(result.plan.depot ?? null);
-    setLoadPoints(result.plan.load_points ?? []);
+    setDump(result.plan.dump ?? meta.dump ?? null);
+    setDepot(result.plan.depot ?? meta.depot ?? null);
+    setLoadPoints(result.plan.load_points ?? meta.load_points ?? []);
     setGps(result.analytics.gps);
     setDeviations(result.analytics.deviations as unknown as Deviation[]);
     setSelectedVehicle(loaded[0]?.id ?? null);

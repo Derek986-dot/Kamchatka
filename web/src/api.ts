@@ -46,12 +46,21 @@ export interface PlanLoadPoint {
   lat: number;
 }
 
+export interface PlanMeta {
+  snow_cm?: number;
+  /** Конвейерный план (`/api/plan`) кладёт полигон и точки погрузки внутрь meta. */
+  dump?: PlanDump;
+  depot?: PlanLoadPoint;
+  load_points?: PlanLoadPoint[];
+  [key: string]: unknown;
+}
+
 export interface Plan {
   vehicles: PlanVehicle[];
   depot?: PlanLoadPoint;
   dump?: PlanDump;
   load_points?: PlanLoadPoint[];
-  meta?: Record<string, unknown>;
+  meta?: PlanMeta;
 }
 
 export interface GpsPoint {

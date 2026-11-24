@@ -403,6 +403,17 @@ export function MapView({
   return (
     <div className="map-shell">
       <div className="map" ref={container} />
+      {/* Кнопка была обещана в web/README, но setShowBase никто не вызывал:
+          при медленных тайлах подложка навсегда закрывала граф. */}
+      <button
+        type="button"
+        className={`basemap-toggle ${showBase ? "is-on" : ""}`}
+        aria-pressed={showBase}
+        title={showBase ? "Скрыть подложку OSM (останется схема)" : "Показать подложку OSM"}
+        onClick={() => setShowBase((value) => !value)}
+      >
+        {showBase ? "OSM" : "Схема"}
+      </button>
       <div className="map-overlay">{children}</div>
     </div>
   );

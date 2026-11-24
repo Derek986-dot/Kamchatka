@@ -137,8 +137,17 @@ export function PlannerPanel({ contractors, onBuild }: Props) {
 
       <label className="field">
         <span>Начало смены</span>
-        <input type="datetime-local" value={shiftStart} onChange={(event) => setShiftStart(event.target.value)} />
+        <input
+          type="datetime-local"
+          value={shiftStart}
+          onChange={(event) => setShiftStart(event.target.value)}
+          disabled
+          title="Пока не передаётся в расчёт: демо-генератор считает смену от 00:00 (этап W2)"
+        />
       </label>
+      <p className="hint">
+        Смена в демо начинается с 00:00; выбор даты подключится к расчёту на этапе W2.
+      </p>
 
       <div className="row">
         <label className="field grow">
