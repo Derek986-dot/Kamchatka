@@ -9,6 +9,7 @@
 | `data/` | карты, сценарии, примеры входов/выходов | backend, frontend, человек |
 | `backend/` | Python-конвейер, C++ HGS, city-адаптер, HTTP API | frontend, CLI |
 | `frontend/` | статический HTML/CSS/JS (диспетчерская + карта) | браузер |
+| `web/` | новый SPA: React + TS + Gravity UI + MapLibre | браузер |
 | `docs/` | архитектура, API, исторический анализ, продуктовый бэклог | человек/агент |
 
 Что это за продукт и какой кейс он закрывает: [`docs/PRODUCT.md`](docs/PRODUCT.md).
@@ -41,6 +42,22 @@ python backend/api/server.py --port 8080
    вернёт `plan.json`, интерфейс отрисует таймлайны;
 3. «Анализ» — импорт GPS CSV/JSON (локально, без backend-ручки);
 4. «Карта города» — отдельный просмотрщик графа (`frontend/city-map.html`).
+
+## Новый интерфейс (`web/`)
+
+SPA на React + TypeScript + Gravity UI + MapLibre: два таба (планировщик и
+аналитика), карта на всю ширину, таймлайн с машинами и синхронизацией выбора.
+Дизайн и решения — [`docs/WEB_DESIGN.md`](docs/WEB_DESIGN.md).
+
+```bat
+cd web
+npm ci
+npm run dev
+:: http://127.0.0.1:5173, /api проксируется на http://127.0.0.1:8080
+```
+
+Сборка: `npm run build` → `web/dist`. Пока это скелет на демо-данных: ручки
+подрядчиков, планов, GPS и девиаций — следующие этапы (W2–W4).
 
 ## CLI без фронтенда
 

@@ -5,6 +5,7 @@
 | `PRODUCT.md` | продукт и кейс: проблема, роли, сценарии, критерии готовности, демо |
 | `ARCHITECTURE.md` | компоненты, потоки, границы, решения, техдолг |
 | `API.md` | HTTP-контракт backend'а (запросы/ответы/типы/коды) |
+| `WEB_DESIGN.md` | дизайн SPA: стек, экраны, контракты, API, этапы W1…W5 |
 | `RELEASE.md` | версия, чеклист релиза, заметки к `v0.1.0` |
 | `PROJECT_ANALYSIS.md` | исторический аудит, дефекты F-01…F-23, backlog T-01…T-20 |
 | `product/` | командный бэклог по предметам Карта/Алгоритм/Сайт, roadmap, метки, CSV для GitLab |
@@ -22,7 +23,8 @@
 - `data/README.md` — карты, сценарии, примеры, GPS, snapshot;
 - `backend/README.md` — конвейер, city-адаптер, Excel, HGS, API;
 - `backend/api/README.md` — запуск и ручки API;
-- `frontend/README.md` — UI, импорт/экспорт, вызов API.
+- `frontend/README.md` — старый UI, импорт/экспорт, вызов API;
+- `../web/README.md` — новый SPA: запуск, сборка, текущее состояние.
 
 Документ-истина по файловым контрактам — `legacy/CONTRACT.md`; при изменении
 схемы сначала обновляйте `data/README.md`/`backend/README.md`, затем код и
