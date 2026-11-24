@@ -3,6 +3,7 @@ import { Button } from "@gravity-ui/uikit";
 import { fmtClock, type Deviation } from "../demo";
 
 const REASONS = [
+  { value: "wrong_street", label: "Не та улица / объезд" },
   { value: "traffic", label: "Пробки / объезд" },
   { value: "equipment", label: "Поломка техники" },
   { value: "snow", label: "Снегопад / видимость" },

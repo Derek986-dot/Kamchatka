@@ -1,28 +1,78 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@gravity-ui/uikit";
+import type { Contractor, LonLatBbox } from "../api";
 
-type Phase = "idle" | "building" | "done";
+type Phase = "idle" | "building" | "done" | "error";
 
-export function PlannerPanel() {
-  const [contractor, setContractor] = useState("МУП «Спецавтохозяйство»");
+export interface PlannerBuildParams {
+  contractorId: string;
+  bbox: LonLatBbox;
+  snow: number;
+  engine: string;
+}
+
+interface Props {
+  contractors: Contractor[];
+  onBuild: (params: PlannerBuildParams) => Promise<string>;
+}
+
+const DEFAULT_DISTRICT: LonLatBbox = [158.453, 52.889, 158.833, 53.177];
+
+export function PlannerPanel({ contractors, onBuild }: Props) {
+  const [contractorId, setContractorId] = useState(contractors[0]?.id ?? "");
   const [shiftStart, setShiftStart] = useState("2026-11-24T08:00");
   const [snow, setSnow] = useState(8);
   const [engine, setEngine] = useState("swgi");
   const [phase, setPhase] = useState<Phase>("idle");
   const [message, setMessage] = useState<string | null>(null);
-  const [bbox, setBbox] = useState(["158.600", "52.980", "158.680", "53.040"]);
 
-  const build = () => {
-    setPhase("building");
+  const current = contractors.find((item) => item.id === contractorId) ?? contractors[0];
+  const [bbox, setBbox] = useState<string[]>(() =>
+    (current?.district ?? DEFAULT_DISTRICT).map(String),
+  );
+
+  useEffect(() => {
+    if (!current) return;
+    setContractorId((value) => value || current.id);
+    setBbox(current.district.map(String));
+    // Only react to the contractor list arriving / changing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contractors]);
+
+  const chooseContractor = (id: string) => {
+    setContractorId(id);
+    const next = contractors.find((item) => item.id === id);
+    if (next) setBbox(next.district.map(String));
+    setPhase("idle");
     setMessage(null);
-    window.setTimeout(() => {
-      setPhase("done");
-      setMessage("План готов: 4 машины · 52 вала · 57 рейсов · makespan 3:50");
-    }, 1200);
   };
 
-  const exportAs = (format: string) => {
-    setMessage(`Экспорт ${format.toUpperCase()} появится на этапе W2 (API выгрузки).`);
+  const build = async () => {
+    const numbers = bbox.map(Number);
+    if (
+      numbers.length !== 4 ||
+      numbers.some((value) => !Number.isFinite(value)) ||
+      !(numbers[0] < numbers[2] && numbers[1] < numbers[3])
+    ) {
+      setPhase("error");
+      setMessage("Проверьте bbox: minlon < maxlon и minlat < maxlat.");
+      return;
+    }
+    setPhase("building");
+    setMessage(null);
+    try {
+      const summary = await onBuild({
+        contractorId: contractorId || current?.id || "",
+        bbox: numbers as LonLatBbox,
+        snow,
+        engine,
+      });
+      setPhase("done");
+      setMessage(summary);
+    } catch (error) {
+      setPhase("error");
+      setMessage("Ошибка: " + (error instanceof Error ? error.message : String(error)));
+    }
   };
 
   return (
@@ -30,15 +80,25 @@ export function PlannerPanel() {
       <div className="panel-head">
         <span className="panel-kicker">Планировщик</span>
         <h2>Смена</h2>
-        <p className="muted">Подрядчик, регион и параметры снегопада.</p>
+        <p className="muted">Подрядчик, район обработки и параметры снегопада.</p>
       </div>
 
       <label className="field">
         <span>Подрядчик</span>
-        <select value={contractor} onChange={(event) => setContractor(event.target.value)}>
-          <option>МУП «Спецавтохозяйство»</option>
-          <option>ООО «Камчатка-Дорсервис»</option>
-          <option>ИП Снегов А.А.</option>
+        <select
+          value={contractorId}
+          onChange={(event) => chooseContractor(event.target.value)}
+          disabled={!contractors.length}
+        >
+          {contractors.length ? (
+            contractors.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))
+          ) : (
+            <option>Загрузка подрядчиков…</option>
+          )}
         </select>
       </label>
 
@@ -52,7 +112,7 @@ export function PlannerPanel() {
       </div>
 
       <div className="field-group">
-        <span className="field-title">Регион (bbox на карте)</span>
+        <span className="field-title">Район обработки (bbox)</span>
         <div className="bbox-grid">
           {bbox.map((value, index) => (
             <input
@@ -68,7 +128,11 @@ export function PlannerPanel() {
             />
           ))}
         </div>
-        <p className="hint">рамка на карте: этап W3 · сейчас демо-значения</p>
+        <p className="hint">
+          {current
+            ? `Район ${current.name}: ${current.plows} плугов · ${current.loaders} погрузчиков · ${current.trucks} самосвалов`
+            : "район подставится после загрузки подрядчиков"}
+        </p>
       </div>
 
       <label className="field">
@@ -94,23 +158,18 @@ export function PlannerPanel() {
         {phase === "building" ? "Считаем план…" : "Спроектировать маршруты"}
       </Button>
 
-      {message && <div className={`panel-message ${phase === "done" ? "ok" : ""}`}>{message}</div>}
-
-      {phase === "done" && (
-        <div className="summary">
-          <div><b>52</b><span>вала</span></div>
-          <div><b>57</b><span>рейсов</span></div>
-          <div><b>3:50</b><span>makespan</span></div>
-          <div><b>0</b><span>недостижимых</span></div>
+      {message && (
+        <div className={`panel-message ${phase === "done" ? "ok" : phase === "error" ? "err" : ""}`}>
+          {message}
         </div>
       )}
 
       <div className="field-group">
         <span className="field-title">Выгрузка</span>
         <div className="row">
-          <Button view="outlined" size="s" onClick={() => exportAs("xlsx")}>XLSX</Button>
-          <Button view="outlined" size="s" onClick={() => exportAs("csv")}>CSV</Button>
-          <Button view="outlined" size="s" onClick={() => exportAs("geojson")}>GeoJSON</Button>
+          <Button view="outlined" size="s" onClick={() => setMessage("Экспорт XLSX появится на этапе W2.")}>XLSX</Button>
+          <Button view="outlined" size="s" onClick={() => setMessage("Экспорт CSV появится на этапе W2.")}>CSV</Button>
+          <Button view="outlined" size="s" onClick={() => setMessage("Экспорт GeoJSON появится на этапе W2.")}>GeoJSON</Button>
         </div>
       </div>
     </div>

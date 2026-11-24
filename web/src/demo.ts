@@ -1,4 +1,5 @@
 import type { FeatureCollection, LineString, Point } from "geojson";
+import type { Plan } from "./api";
 
 export type SegmentKind = "travel" | "work" | "wait" | "load" | "dump";
 export type LonLat = [number, number];
@@ -10,8 +11,8 @@ export interface Segment {
   edge_id?: string;
   street?: string;
   pass?: number;
-  from_node?: number;
-  to_node?: number;
+  from_node?: number | string;
+  to_node?: number | string;
   geometry: LonLat[];
 }
 
@@ -75,8 +76,75 @@ export function positionAt(vehicle: Vehicle, time: number): LonLat | null {
   if (!segment || segment.geometry.length < 2) return null;
   const span = Math.max(1, segment.end_s - segment.start_s);
   const f = Math.min(1, Math.max(0, (time - segment.start_s) / span));
-  const [a, b] = [segment.geometry[0], segment.geometry[segment.geometry.length - 1]];
-  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+  return pointAlong(segment.geometry, f);
+}
+
+const METERS_PER_DEGREE = 111_320;
+
+function segmentLength(a: LonLat, b: LonLat): number {
+  const lat = ((a[1] + b[1]) / 2) * (Math.PI / 180);
+  const dx = (b[0] - a[0]) * METERS_PER_DEGREE * Math.cos(lat);
+  const dy = (b[1] - a[1]) * METERS_PER_DEGREE;
+  return Math.hypot(dx, dy);
+}
+
+/** Position at [0..1] of the polyline length, following the real road shape. */
+export function pointAlong(coordinates: LonLat[], fraction: number): LonLat {
+  if (coordinates.length === 1) return coordinates[0];
+  const lengths = coordinates.map((point, index) =>
+    index === 0 ? 0 : segmentLength(coordinates[index - 1], point),
+  );
+  const total = lengths.reduce((sum, value) => sum + value, 0);
+  if (total <= 0) return coordinates[0];
+  let remaining = Math.min(1, Math.max(0, fraction)) * total;
+  for (let index = 1; index < coordinates.length; index += 1) {
+    if (remaining <= lengths[index] || index === coordinates.length - 1) {
+      const share = lengths[index] > 0 ? remaining / lengths[index] : 0;
+      const a = coordinates[index - 1];
+      const b = coordinates[index];
+      return [a[0] + (b[0] - a[0]) * share, a[1] + (b[1] - a[1]) * share];
+    }
+    remaining -= lengths[index];
+  }
+  return coordinates[coordinates.length - 1];
+}
+
+const PLAN_COLORS = [
+  "#FC3F1D", "#1E6FFF", "#12A05C", "#8A4FFF", "#E0A100", "#0E9AA7",
+  "#C2410C", "#2563EB", "#059669", "#7C3AED", "#DB2777", "#0891B2",
+];
+
+/** Adapt a real shiftplan plan.json (edge geometry from the city graph). */
+export function vehiclesFromPlan(plan: Plan): Vehicle[] {
+  return plan.vehicles.map((vehicle, index) => ({
+    id: vehicle.id,
+    class: vehicle.class,
+    color: PLAN_COLORS[index % PLAN_COLORS.length],
+    timeline: vehicle.timeline
+      .map((segment) => {
+        const geometry = segment.geometry;
+        let coordinates: LonLat[] = [];
+        if (geometry?.type === "LineString") {
+          coordinates = geometry.coordinates as LonLat[];
+        } else if (geometry?.type === "Point") {
+          const point = geometry.coordinates as LonLat;
+          coordinates = [point, point];
+        }
+        return {
+          kind: segment.kind as SegmentKind,
+          start_s: segment.start_s,
+          end_s: segment.end_s,
+          edge_id: segment.edge_id,
+          street: segment.street,
+          pass: segment.pass,
+          from_node: segment.from_node,
+          to_node: segment.to_node,
+          geometry: coordinates,
+        };
+      })
+      .filter((segment) => segment.geometry.length >= 1)
+      .sort((a, b) => a.start_s - b.start_s),
+  }));
 }
 
 const route = (coords: LonLat[]): LonLat[] => coords;
@@ -172,18 +240,23 @@ export const demoBaseGraph: FeatureCollection<LineString> = {
 };
 
 export function routeFeatures(vehicles: Vehicle[], selected: string | null) {
-  const features = vehicles.map((vehicle) => ({
-    type: "Feature" as const,
-    properties: {
-      vehicle: vehicle.id,
-      color: vehicle.color,
-      selected: vehicle.id === selected,
-    },
-    geometry: {
-      type: "LineString" as const,
-      coordinates: vehicle.timeline.flatMap((segment) => segment.geometry),
-    },
-  }));
+  const features = vehicles.flatMap((vehicle) =>
+    vehicle.timeline
+      .filter((segment) => segment.geometry.length >= 2)
+      .map((segment) => ({
+        type: "Feature" as const,
+        properties: {
+          vehicle: vehicle.id,
+          color: vehicle.color,
+          selected: vehicle.id === selected,
+          kind: segment.kind,
+        },
+        geometry: {
+          type: "LineString" as const,
+          coordinates: segment.geometry,
+        },
+      })),
+  );
   return { type: "FeatureCollection" as const, features };
 }
 

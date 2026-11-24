@@ -1,0 +1,31 @@
+{
+  "contractors": [
+    {
+      "id": "mup",
+      "name": "МУП «Спецавтохозяйство»",
+      "district": [158.6, 53.0, 158.72, 53.06],
+      "plows": 5,
+      "loaders": 2,
+      "trucks": 4,
+      "color": "#FC3F1D"
+    },
+    {
+      "id": "dorservice",
+      "name": "ООО «Камчатка-Дорсервис»",
+      "district": [158.5, 53.06, 158.72, 53.18],
+      "plows": 4,
+      "loaders": 2,
+      "trucks": 3,
+      "color": "#1E6FFF"
+    },
+    {
+      "id": "snegov",
+      "name": "ИП Снегов А.А.",
+      "district": [158.45, 53.02, 158.62, 53.12],
+      "plows": 3,
+      "loaders": 1,
+      "trucks": 2,
+      "color": "#12A05C"
+    }
+  ]
+}

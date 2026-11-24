@@ -53,6 +53,21 @@ body {
 .tab.active { background: #fff4c2; color: #1a1a1a; }
 
 .header-right { margin-left: auto; display: flex; align-items: center; gap: 16px; }
+.playback { display: flex; align-items: center; gap: 8px; }
+.playback button {
+  border: 1px solid var(--border); border-radius: 10px; background: #fff;
+  padding: 7px 12px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.playback .play { background: var(--brand); border-color: var(--brand); color: #1a1a1a; }
+.playback .play.is-playing { background: #1a1a1a; border-color: #1a1a1a; color: #fff; }
+.playback button:disabled { opacity: 0.5; cursor: default; }
+.playback .restart { padding: 7px 10px; }
+.playback .speed { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.playback .speed select {
+  border: 1px solid var(--border); border-radius: 8px; padding: 6px 4px;
+  font: inherit; font-size: 12px; background: #fff; color: var(--text);
+}
+.playback-clock { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .backend { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .backend i { width: 8px; height: 8px; border-radius: 50%; background: #c9c6bf; }
 .backend.online i { background: var(--green); }
@@ -106,6 +121,7 @@ body {
 
 .panel-message { padding: 9px 11px; border-radius: 10px; background: #f2f1ed; color: #5c5952; font-size: 12px; }
 .panel-message.ok { background: #eaf7ef; color: #11663f; }
+.panel-message.err { background: #fdecea; color: #a52217; }
 .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .summary div { padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: #fbfaf7; text-align: center; }
 .summary b { display: block; font-size: 16px; }
@@ -167,6 +183,8 @@ body {
 .lg-work { background: var(--brand); }
 .lg-travel { background: #b9c2d0; }
 .lg-load { background: var(--green); }
+.lg-dump { background: #8a4fff; }
+.lg-gps { background: #111827; }
 .lg-dev { background: var(--red); }
 
 .vehicle-marker {

@@ -1,13 +1,95 @@
 ﻿import { useEffect, useRef, useState, type ReactNode } from "react";
-import { GeoJSONSource, LngLatBounds, Map, MapLayerMouseEvent, Marker, NavigationControl, type StyleSpecification } from "maplibre-gl";
 import {
-  demoBaseGraph,
+  GeoJSONSource,
+  LngLatBounds,
+  Map,
+  MapLayerMouseEvent,
+  Marker,
+  NavigationControl,
+  setWorkerUrl,
+  type StyleSpecification,
+} from "maplibre-gl";
+import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
+import {
   deviationFeatures,
   positionAt,
   routeFeatures,
   type Deviation,
+  type LonLat,
   type Vehicle,
 } from "../demo";
+import { fetchGraphBbox, type GpsPoint, type LonLatBbox, type PlanDump, type PlanLoadPoint } from "../api";
+
+// Vite must resolve the MapLibre worker bundle itself; the default URL points
+// at the pre-bundled dep and 404s, which silently disables GeoJSON rendering.
+setWorkerUrl(maplibreWorkerUrl);
+
+const CITY_GRAPH = "graph_city_data.js";const CITY_BOUNDS: [LonLat, LonLat] = [
+  [158.4530, 52.8895],
+  [158.8332, 53.1771],
+];
+
+const EMPTY_GRAPH = { type: "FeatureCollection" as const, features: [] };
+
+function dumpFeatures(dump: PlanDump | null) {
+  return {
+    type: "FeatureCollection" as const,
+    features: dump
+      ? [{
+          type: "Feature" as const,
+          properties: { name: dump.name },
+          geometry: { type: "Polygon" as const, coordinates: [dump.polygon] },
+        }]
+      : [],
+  };
+}
+
+function loadPointFeatures(points: PlanLoadPoint[]) {
+  return {
+    type: "FeatureCollection" as const,
+    features: points.map((point) => ({
+      type: "Feature" as const,
+      properties: { name: point.name },
+      geometry: { type: "Point" as const, coordinates: [point.lon, point.lat] },
+    })),
+  };
+}
+
+function depotFeatures(depot: PlanLoadPoint | null) {
+  return {
+    type: "FeatureCollection" as const,
+    features: depot
+      ? [{
+          type: "Feature" as const,
+          properties: { name: depot.name },
+          geometry: { type: "Point" as const, coordinates: [depot.lon, depot.lat] },
+        }]
+      : [],
+  };
+}
+
+function gpsFeatures(points: GpsPoint[]) {
+  const byVehicle = new globalThis.Map<string, GpsPoint[]>();
+  for (const point of points) {
+    const list = byVehicle.get(point.vehicle);
+    if (list) list.push(point);
+    else byVehicle.set(point.vehicle, [point]);
+  }
+  return {
+    type: "FeatureCollection" as const,
+    features: [...byVehicle.entries()].map(([vehicle, list]) => {
+      const ordered = [...list].sort((a, b) => a.t - b.t);
+      return {
+        type: "Feature" as const,
+        properties: { vehicle },
+        geometry: {
+          type: "LineString" as const,
+          coordinates: ordered.map((point) => [point.lon, point.lat]),
+        },
+      };
+    }),
+  };
+}
 
 const BASE_STYLE: StyleSpecification = {
   version: 8,
@@ -41,6 +123,10 @@ interface Props {
   selectedVehicle: string | null;
   time: number;
   deviations: Deviation[];
+  dump: PlanDump | null;
+  depot: PlanLoadPoint | null;
+  loadPoints: PlanLoadPoint[];
+  gps: GpsPoint[];
   onSelectVehicle: (id: string) => void;
   onSelectDeviation: (id: string) => void;
   children?: ReactNode;
@@ -52,6 +138,10 @@ export function MapView({
   selectedVehicle,
   time,
   deviations,
+  dump,
+  depot,
+  loadPoints,
+  gps,
   onSelectVehicle,
   onSelectDeviation,
   children,
@@ -69,20 +159,95 @@ export function MapView({
     const map = new Map({
       container: container.current,
       style: BASE_STYLE,
-      center: [158.627, 53.011],
-      zoom: 12.4,
-
+      center: [158.64, 53.02],
+      zoom: 12.6,
     });
     mapRef.current = map;
+    if (import.meta.env.DEV) {
+      (window as unknown as { __snegoplanMap?: Map }).__snegoplanMap = map;
+    }
     map.addControl(new NavigationControl({ showCompass: false }), "top-right");
 
+    let graphTimer: number | undefined;
+
     map.on("load", () => {
-      map.addSource("base", { type: "geojson", data: demoBaseGraph });
+      // Real city graph from /api/maps (bbox subgraph, not the 50 MB source).
+      map.addSource("base", { type: "geojson", data: EMPTY_GRAPH });
       map.addLayer({
         id: "base-line",
         type: "line",
         source: "base",
-        paint: { "line-color": "#D6D3CC", "line-width": 2 },
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-width": [
+            "match",
+            ["get", "priority"],
+            1, 2.6,
+            2, 1.8,
+            1.2,
+          ],
+          "line-color": [
+            "match",
+            ["get", "priority"],
+            1, "#B7A05B",
+            2, "#AEB7C2",
+            "#D6D3CC",
+          ],
+        },
+      });
+
+      map.addSource("dump", { type: "geojson", data: dumpFeatures(dump) });
+      map.addLayer({
+        id: "dump-fill",
+        type: "fill",
+        source: "dump",
+        paint: { "fill-color": "#8A4FFF", "fill-opacity": 0.22 },
+      });
+      map.addLayer({
+        id: "dump-line",
+        type: "line",
+        source: "dump",
+        paint: { "line-color": "#8A4FFF", "line-width": 2.5, "line-dasharray": [2, 1] },
+      });
+
+      map.addSource("load-points", { type: "geojson", data: loadPointFeatures(loadPoints) });
+      map.addLayer({
+        id: "load-points",
+        type: "circle",
+        source: "load-points",
+        paint: {
+          "circle-radius": 5,
+          "circle-color": "#12A05C",
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 2,
+        },
+      });
+
+      map.addSource("depot", { type: "geojson", data: depotFeatures(depot) });
+      map.addLayer({
+        id: "depot-point",
+        type: "circle",
+        source: "depot",
+        paint: {
+          "circle-radius": 7,
+          "circle-color": "#FFCC00",
+          "circle-stroke-color": "#1a1a1a",
+          "circle-stroke-width": 2.5,
+        },
+      });
+
+      map.addSource("gps", { type: "geojson", data: gpsFeatures(gps) });
+      map.addLayer({
+        id: "gps-line",
+        type: "line",
+        source: "gps",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": "#111827",
+          "line-width": 2,
+          "line-opacity": 0.55,
+          "line-dasharray": [2, 2],
+        },
       });
 
       map.addSource("routes", { type: "geojson", data: routeFeatures(vehicles, selectedVehicle) });
@@ -125,21 +290,41 @@ export function MapView({
       element.className = "vehicle-marker";
       markerRef.current = new Marker({ element, anchor: "center" });
 
-      const bounds = new LngLatBounds();
-      vehicles.forEach((vehicle) =>
-        vehicle.timeline.forEach((segment) =>
-          segment.geometry.forEach(([lon, lat]) => bounds.extend([lon, lat])),
-        ),
-      );
-      map.fitBounds(bounds, { padding: 56, duration: 0 });
+      const loadGraph = () => {
+        const bounds = map.getBounds();
+        const bbox: LonLatBbox = [
+          bounds.getWest(),
+          bounds.getSouth(),
+          bounds.getEast(),
+          bounds.getNorth(),
+        ];
+        const zoom = map.getZoom();
+        void fetchGraphBbox(CITY_GRAPH, bbox, {
+          maxEdges: zoom < 13 ? 6000 : zoom < 14.5 ? 12000 : 20000,
+          priorityMax: zoom < 14.5 ? 2 : 3,
+          simplify: zoom < 13 ? 0.00008 : zoom < 15 ? 0.00003 : 0.00001,
+        }).then((data) => {
+          if (data) (map.getSource("base") as GeoJSONSource | undefined)?.setData(data);
+        });
+      };
+      const scheduleGraph = () => {
+        window.clearTimeout(graphTimer);
+        graphTimer = window.setTimeout(loadGraph, 250);
+      };
+      map.on("moveend", scheduleGraph);
+
+      map.fitBounds(CITY_BOUNDS, { padding: 56, duration: 0 });
+      loadGraph();
       setReady(true);
     });
 
     return () => {
+      window.clearTimeout(graphTimer);
       markerRef.current?.remove();
       markerRef.current = null;
       map.remove();
       mapRef.current = null;
+      setReady(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -153,8 +338,19 @@ export function MapView({
     dev?.setData(deviationFeatures(deviations));
 
     map.setPaintProperty("deviations-line", "line-opacity", mode === "analytics" ? 0.85 : 0.15);
-    map.setPaintProperty("base-line", "line-color", mode === "analytics" ? "#E4E1DA" : "#D6D3CC");
+    map.setPaintProperty("base-line", "line-opacity", mode === "analytics" ? 0.35 : 1);
   }, [ready, vehicles, selectedVehicle, deviations, mode]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    (map.getSource("dump") as GeoJSONSource | undefined)?.setData(dumpFeatures(dump));
+    (map.getSource("depot") as GeoJSONSource | undefined)?.setData(depotFeatures(depot));
+    (map.getSource("load-points") as GeoJSONSource | undefined)?.setData(
+      loadPointFeatures(loadPoints),
+    );
+    (map.getSource("gps") as GeoJSONSource | undefined)?.setData(gpsFeatures(gps));
+  }, [ready, dump, depot, loadPoints, gps]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -178,6 +374,19 @@ export function MapView({
     element.style.background = vehicle.color;
   }, [ready, vehicles, selectedVehicle, time]);
 
+  // Keep the routes and selected vehicle in view when the plan arrives.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !vehicles.length) return;
+    const bounds = new LngLatBounds();
+    vehicles.forEach((vehicle) =>
+      vehicle.timeline.forEach((segment) =>
+        segment.geometry.forEach(([lon, lat]) => bounds.extend([lon, lat])),
+      ),
+    );
+    if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 72, duration: 400 });
+  }, [ready, vehicles]);
+
   return (
     <div className="map-shell">
       <div className="map" ref={container} />
@@ -185,6 +394,3 @@ export function MapView({
     </div>
   );
 }
-
-
-

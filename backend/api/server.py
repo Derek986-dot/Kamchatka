@@ -19,6 +19,7 @@ JSON-ручки ``/api/*`` (см. ``docs/API.md``).
 import argparse
 import importlib.util
 import json
+import math
 import mimetypes
 import os
 import shutil
@@ -70,6 +71,15 @@ def _city_adapter():
     """Ленивая загрузка канонического backend/city_map.py по пути."""
     path = os.path.join(BACKEND_DIR, "city_map.py")
     spec = importlib.util.spec_from_file_location("kamchatka_city_map", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _demo_generator():
+    """Ленивая загрузка генератора демо-маршрутов из scripts/."""
+    path = os.path.join(PROJECT_ROOT, "scripts", "make_demo_routes.py")
+    spec = importlib.util.spec_from_file_location("snegoplan_demo_routes", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -128,6 +138,184 @@ def _safe_join(root, relative):
 def _load_json_file(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+GRAPH_CACHE = {}
+GRAPH_CACHE_LOCK = threading.Lock()
+
+
+def _load_graph_cached(path):
+    """Parse/validate the city graph once per file version.
+
+    graph_city_data.js is ~50 MB; without a cache every /api/maps request paid
+    the full JSON parse + schema validation cost.
+    """
+    stat = os.stat(path)
+    key = (os.path.abspath(path), stat.st_mtime_ns, stat.st_size)
+    with GRAPH_CACHE_LOCK:
+        cached = GRAPH_CACHE.get(key)
+    if cached is not None:
+        return cached
+    graph = _city_adapter().load_city_graph(path)
+    with GRAPH_CACHE_LOCK:
+        GRAPH_CACHE.clear()
+        GRAPH_CACHE[key] = graph
+    return graph
+
+
+def _parse_bbox(value):
+    parts = [part.strip() for part in str(value).split(",")]
+    if len(parts) != 4 or not all(parts):
+        raise ApiError(400, "bbox: ожидается minlon,minlat,maxlon,maxlat")
+    try:
+        west, south, east, north = (float(part) for part in parts)
+    except ValueError:
+        raise ApiError(400, "bbox: координаты должны быть числами") from None
+    if not (west < east and south < north):
+        raise ApiError(400, "bbox: нужен порядок minlon<maxlon, minlat<maxlat")
+    return [west, south, east, north]
+
+
+def _parse_int(query, name, default, minimum, maximum):
+    raw = query.get(name)
+    if raw in (None, ""):
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise ApiError(400, f"{name}: ожидается целое число") from None
+    return max(minimum, min(maximum, value))
+
+
+def _point_in_bbox(lon, lat, bbox):
+    west, south, east, north = bbox
+    return west <= lon <= east and south <= lat <= north
+
+
+def _segment_hits_bbox(a, b, bbox):
+    """True if segment a-b touches the bbox (endpoint inside or crossing)."""
+    if _point_in_bbox(a[0], a[1], bbox) or _point_in_bbox(b[0], b[1], bbox):
+        return True
+    west, south, east, north = bbox
+    dx = b[0] - a[0]
+    dy = b[1] - a[1]
+    p = (-dx, dx, -dy, dy)
+    q = (a[0] - west, east - a[0], a[1] - south, north - a[1])
+    lower, upper = 0.0, 1.0
+    for pi, qi in zip(p, q):
+        if pi == 0:
+            if qi < 0:
+                return False
+            continue
+        t = qi / pi
+        if pi < 0:
+            lower = max(lower, t)
+        else:
+            upper = min(upper, t)
+        if lower > upper:
+            return False
+    return True
+
+
+def _line_hits_bbox(coords, bbox):
+    if not coords:
+        return False
+    if len(coords) == 1:
+        return _point_in_bbox(coords[0][0], coords[0][1], bbox)
+    for index in range(len(coords) - 1):
+        if _segment_hits_bbox(coords[index], coords[index + 1], bbox):
+            return True
+    return False
+
+
+def _simplify_line(coords, tolerance):
+    """Douglas-Peucker. Tolerance is in degrees (0 disables simplification)."""
+    if tolerance <= 0 or len(coords) < 3:
+        return coords
+    lat0 = math.radians(sum(point[1] for point in coords) / len(coords))
+    sx = math.cos(lat0)
+
+    def sq_dist(point, start, end):
+        x, y = point[0] * sx, point[1]
+        ax, ay = start[0] * sx, start[1]
+        bx, by = end[0] * sx, end[1]
+        dx, dy = bx - ax, by - ay
+        if dx == 0 and dy == 0:
+            return (x - ax) ** 2 + (y - ay) ** 2
+        t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)))
+        px, py = ax + t * dx, ay + t * dy
+        return (x - px) ** 2 + (y - py) ** 2
+
+    keep = [False] * len(coords)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(coords) - 1)]
+    tolerance2 = tolerance * tolerance
+    while stack:
+        start, end = stack.pop()
+        best = None
+        best_distance = tolerance2
+        for index in range(start + 1, end):
+            distance = sq_dist(coords[index], coords[start], coords[end])
+            if distance > best_distance:
+                best, best_distance = index, distance
+        if best is not None:
+            keep[best] = True
+            stack.append((start, best))
+            stack.append((best, end))
+    return [point for point, keep_point in zip(coords, keep) if keep_point]
+
+
+def _graph_geojson(graph, bbox, max_edges, priority_max, tolerance, include_nodes):
+    """Viewport subgraph as GeoJSON; keeps the 50 MB graph out of the browser."""
+    features = []
+    truncated = False
+    for edge in graph.get("edges", []):
+        priority = edge.get("priority")
+        if priority_max is not None and priority is not None and priority > priority_max:
+            continue
+        coords = edge.get("geometry") or []
+        if len(coords) < 2:
+            continue
+        if bbox is not None and not _line_hits_bbox(coords, bbox):
+            continue
+        if len(features) >= max_edges:
+            truncated = True
+            break
+        features.append({
+            "type": "Feature",
+            "properties": {
+                "id": edge.get("id"),
+                "way_id": edge.get("way_id"),
+                "name": edge.get("name"),
+                "highway": edge.get("highway"),
+                "priority": priority,
+                "width_m": edge.get("width_m"),
+                "lanes": edge.get("lanes"),
+                "oneway": edge.get("oneway"),
+            },
+            "geometry": {
+                "type": "LineString",
+                "coordinates": _simplify_line(coords, tolerance),
+            },
+        })
+    if include_nodes:
+        for node in graph.get("nodes", []):
+            lon, lat = node.get("lon"), node.get("lat")
+            if lon is None or lat is None:
+                continue
+            if bbox is not None and not _point_in_bbox(lon, lat, bbox):
+                continue
+            features.append({
+                "type": "Feature",
+                "properties": {"id": node.get("id"), "kind": "node"},
+                "geometry": {"type": "Point", "coordinates": [lon, lat]},
+            })
+    return {
+        "type": "FeatureCollection",
+        "features": features,
+        "truncated": truncated,
+        "bbox": bbox,
+    }
 
 
 def _plan_from_payload(payload):
@@ -197,6 +385,64 @@ def _adapt_city(payload):
     except ValueError as e:
         raise ApiError(400, f"city_map: {e}") from None
     return {"ok": True, "input": data, "diagnostics": diagnostics}
+
+
+def _contractors():
+    path = os.path.join(DATA_DIR, "contractors.json")
+    if not os.path.isfile(path):
+        return []
+    data = _load_json_file(path)
+    items = data.get("contractors") if isinstance(data, dict) else data
+    return items if isinstance(items, list) else []
+
+
+def _build_demo_plan(payload):
+    """Generate a district-scoped demo plan for the selected contractor."""
+    if not isinstance(payload, dict):
+        raise ApiError(400, "тело запроса должно быть JSON-объектом")
+    contractor_id = payload.get("contractor_id")
+    contractor = next((c for c in _contractors() if c.get("id") == contractor_id), None)
+    if contractor is None:
+        raise ApiError(404, f"подрядчик не найден: {contractor_id}")
+
+    raw_bbox = payload.get("bbox") or contractor.get("district")
+    try:
+        bbox = [float(value) for value in raw_bbox]
+    except (TypeError, ValueError):
+        raise ApiError(400, "bbox: ожидается minlon,minlat,maxlon,maxlat") from None
+    if len(bbox) != 4 or not (bbox[0] < bbox[2] and bbox[1] < bbox[3]):
+        raise ApiError(400, "bbox: нужен порядок minlon<maxlon, minlat<maxlat")
+
+    graph_path = os.path.join(MAPS_DIR, "graph_city_data.js")
+    if not os.path.isfile(graph_path):
+        raise ApiError(404, "граф города не найден")
+    graph = _load_graph_cached(graph_path)
+
+    generator = _demo_generator()
+    snow_cm = payload.get("snow_cm", 8)
+    try:
+        plan = generator.build_plan(
+            graph,
+            int(contractor.get("plows", 5)),
+            int(contractor.get("loaders", 2)),
+            int(contractor.get("trucks", 4)),
+            int(payload.get("ways_per_plow", 4)),
+            bbox=bbox,
+            snow_cm=snow_cm,
+        )
+        analytics = generator.build_analytics(generator.Router(graph), plan["vehicles"])
+    except SystemExit as error:
+        raise ApiError(422, str(error)) from None
+    except (KeyError, ValueError) as error:
+        raise ApiError(400, f"не удалось построить план: {error}") from None
+
+    return {
+        "ok": True,
+        "contractor": contractor,
+        "bbox": bbox,
+        "plan": plan,
+        "analytics": analytics,
+    }
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -290,6 +536,24 @@ class Handler(BaseHTTPRequestHandler):
                 "hgs": _hgs_info(),
                 "max_body_mb": MAX_BODY // (1024 * 1024),
             })
+        if path == "/api/contractors":
+            return self._send_json(200, {"ok": True, "contractors": _contractors()})
+        if path == "/api/plans/demo":
+            candidates = (
+                ("city", os.path.join(EXAMPLES_DIR, "demo_plan_city.json")),
+                ("verify", os.path.join(PROJECT_ROOT, "out", "verify", "plan.json")),
+            )
+            for name, plan_path in candidates:
+                if os.path.isfile(plan_path):
+                    return self._send_json(200, {"ok": True, "name": name,
+                                                 "plan": _load_json_file(plan_path)})
+            raise ApiError(404, "демо-план не найден: data/examples/demo_plan_city.json")
+        if path == "/api/analytics/demo":
+            gps_path = os.path.join(EXAMPLES_DIR, "demo_gps_city.json")
+            if not os.path.isfile(gps_path):
+                raise ApiError(404, "демо-GPS не найден: data/examples/demo_gps_city.json")
+            return self._send_json(200, {"ok": True,
+                                         "demo": _load_json_file(gps_path)})
         if path.startswith("/api/tiles/"):
             parts = path[len("/api/tiles/"):].split("/")
             if len(parts) != 3 or not parts[2].endswith(".png"):
@@ -327,11 +591,10 @@ class Handler(BaseHTTPRequestHandler):
             full = _safe_join(MAPS_DIR, name)
             if not full or not os.path.isfile(full):
                 raise ApiError(404, f"карта не найдена: {name}")
-            adapter = _city_adapter()
             try:
-                graph = adapter.load_city_graph(full)
+                graph = _load_graph_cached(full)
             except ValueError as e:
-                raise ApiError(400, f"карта не разобрана: {e}") from None
+                raise ApiError(400, f"карта не загружается: {e}") from None
             if query.get("summary") == "1":
                 return self._send_json(200, {
                     "ok": True, "name": name,
@@ -339,6 +602,27 @@ class Handler(BaseHTTPRequestHandler):
                     "edges": len(graph.get("edges", [])),
                     "meta": graph.get("meta", {}),
                 })
+            if "bbox" in query or query.get("format") == "geojson":
+                if query.get("bbox"):
+                    bbox = _parse_bbox(query["bbox"])
+                else:
+                    meta_bbox = graph.get("meta", {}).get("bbox")
+                    bbox = [float(value) for value in meta_bbox] if meta_bbox else None
+                max_edges = _parse_int(query, "max_edges", 12000, 1, 200000)
+                priority_max = _parse_int(query, "priority_max", 3, 1, 3)
+                raw_tolerance = query.get("simplify")
+                try:
+                    tolerance = float(raw_tolerance) if raw_tolerance else 0.00001
+                except ValueError:
+                    raise ApiError(400, "simplify: ожидается число") from None
+                return self._send_json(200, _graph_geojson(
+                    graph,
+                    bbox=bbox,
+                    max_edges=max_edges,
+                    priority_max=priority_max,
+                    tolerance=max(0.0, tolerance),
+                    include_nodes=query.get("nodes") == "1",
+                ))
             return self._send_json(200, {"ok": True, "name": name, "graph": graph})
         if path == "/api/examples":
             items = []
@@ -364,6 +648,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(200, _plan_from_payload(self._body()))
         if path == "/api/city/adapt":
             return self._send_json(200, _adapt_city(self._body()))
+        if path == "/api/plans/build":
+            return self._send_json(200, _build_demo_plan(self._body()))
         raise ApiError(404, f"неизвестный POST-эндпоинт: {path}")
 
     # ---------------------------------------------------------------- routing
