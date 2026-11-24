@@ -167,7 +167,7 @@ input[type="text"], input[type="date"], input[type="time"], select, textarea { b
 .btn.primary { background:var(--accent); border-color:#d7ac00; color:#252100; } .btn.primary:hover { background:#e8b900; }
 .hint { background:#fffdf5; border-color:#eee2ad; color:#6b6347; }
 .map-wrap { background:#fff; border-color:var(--line); box-shadow:0 2px 8px #312b1b0d; height:480px; }
-.edge { stroke:#b9c4d2; fill:none; } .edge.p1 { stroke:#7896bf; } .edge.p2 { stroke:#9fb0c5; } .node { fill:#657587; }
+.edge { stroke:#838e9c; fill:none; } .edge.p1 { stroke:#5b7799; } .edge.p2 { stroke:#6f7d8d; } .node { fill:#657587; }
 .legend { color:#60676d; }
 .msg.ok { background:#eef8ef; border-color:#b8ddbd; } .msg.err { background:#fff0f0; border-color:#e2b1b1; } .msg.warn { background:#fff8df; border-color:#ead487; }
 .kpi { background:#fff; border-color:var(--line); } .tl-label { background:#f1f0ec; } .tl-label:hover,.tl-track { background:#e9e7e1; }
@@ -179,3 +179,98 @@ table.sheet tbody tr:hover { background:#faf6df; }
 .muted { color:#687076; }
 .demo-badge { background:#fff0ad; color:#604d00; }
 @media (max-width:900px) { .layout { flex-direction:column; } .side { width:100%; max-height:none; order:2; } .content { order:1; width:100%; } .map-wrap { height:360px; } }
+
+/* ==========================================================================
+   Состояния экранов и доступность (WEB-02)
+   Единый язык статусов: .msg + .is-ok|.is-err|.is-warn|.is-loading|.is-empty.
+   Контраст текста — не ниже WCAG AA 4.5:1 на светлом фоне.
+   ========================================================================== */
+
+/* Пропуск навигации: первый Tab уводит к содержимому, а не в шапку. */
+.skip-link {
+  position: absolute; left: -9999px; top: 0; z-index: 100;
+  background: #202124; color: #fff; padding: 8px 14px; border-radius: 0 0 8px 0;
+}
+.skip-link:focus { left: 0; }
+
+/* Видимый фокус для клавиатуры (мышь фокус-кольцо не рисует). */
+:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; border-radius: 4px; }
+.btn:focus-visible, .tab-btn:focus-visible, input:focus-visible, select:focus-visible,
+textarea:focus-visible, summary:focus-visible, a:focus-visible, svg#map:focus-visible,
+[tabindex]:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+/* файловый импорт: контрол скрыт визуально, но остаётся в порядке табуляции */
+.btn.file:focus-within { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+.sr-only {
+  position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+/* Общий компонент сообщения. */
+.msg { display: flex; gap: 8px; align-items: flex-start; }
+.msg::before {
+  content: ""; flex: none; width: 10px; height: 10px; margin-top: 5px;
+  border-radius: 50%; background: #687076;
+}
+.msg.is-ok { background: #eef8ef; border: 1px solid #b8ddbd; }
+.msg.is-ok::before { background: #15803d; }
+.msg.is-warn { background: #fff8df; border: 1px solid #ead487; }
+.msg.is-warn::before { background: #92400e; }
+.msg.is-err { background: #fff0f0; border: 1px solid #e2b1b1; }
+.msg.is-err::before { background: #b3261e; }
+.msg.is-loading { background: #eef2fb; border: 1px solid #c3d2ee; }
+.msg.is-loading::before { background: #1d4ed8; animation: sp-pulse 1s ease-in-out infinite; }
+.msg.is-empty { background: #f7f5f0; border: 1px dashed #d8d5ce; color: #4a5157; }
+.msg.is-empty::before { background: #9aa3ab; }
+.msg.is-info::before { background: #1d4ed8; }
+@keyframes sp-pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+
+/* Классы состояний работают и на контейнерах (списки, карточки). */
+.is-loading { cursor: progress; }
+.is-empty > .state-block { border-style: dashed; }
+.is-error > .state-block { border-color: #e2b1b1; background: #fff0f0; }
+
+/* Пустое состояние: заголовок + подсказка, без «пустого экрана». */
+.state-block {
+  border: 1px dashed #d8d5ce; border-radius: 10px; padding: 14px 16px;
+  background: #fbfaf7; color: #3d444a;
+}
+.state-title { font-weight: 650; font-size: 13px; }
+.state-hint { margin: 6px 0 0; color: #5b636a; font-size: 12px; }
+
+/* Предупреждение о большом графе (WEB-05): не блокирует интерфейс. */
+.graph-note {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 8px 20px; font-size: 13px;
+  background: #fff8df; border-bottom: 1px solid #ead487; color: #5b4a12;
+}
+.graph-note[hidden] { display: none; }
+.graph-note .btn { padding: 3px 10px; }
+
+/* Слои карты: canvas — базовый граф (81k рёбер без DOM), svg — оверлеи. */
+.map-wrap { position: relative; }
+.sp-map { position: relative; width: 100%; height: 100%; }
+.sp-map-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.sp-map svg#map { position: absolute; inset: 0; width: 100%; height: 100%; background: transparent; }
+
+/* Контраст: цвета, которые в тёмной теме были рассчитаны на тёмный фон. */
+.bad { color: #b3261e; }
+.api-ok { color: #15803d; }
+.api-warn { color: #92400e; }
+.tl-axis { color: #4f5961; }
+
+/* Мобильная ширина 360 px: без горизонтального скролла и обрезанных подписей. */
+@media (max-width: 420px) {
+  .top { padding: 10px 12px; }
+  .brand { font-size: 16px; }
+  .brand .muted { display: none; }
+  .layout { padding: 10px; gap: 10px; }
+  .side { width: 100%; }
+  .tab-btn { padding: 8px 12px; font-size: 13px; }
+  .tl-label { flex-basis: 96px; font-size: 11px; }
+  .tl-axis { margin-left: 106px; }
+  .map-wrap { height: 300px; }
+  .msg { font-size: 12px; }
+  .graph-note { padding: 8px 12px; font-size: 12px; }
+  .kpi { min-width: 72px; padding: 5px 8px; }
+  .sheet-wrap { max-height: 240px; }
+}

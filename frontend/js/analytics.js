@@ -34,9 +34,7 @@ window.SP = window.SP || {};
   }
 
   function showMsg(html, cls) {
-    var b = $("anMsg");
-    b.className = "msg " + cls;
-    b.innerHTML = html;
+    return SP.ui.message($("anMsg"), cls || "info", html);
   }
 
   /* ---------- Демотреки: факт с отличием от плана ---------- */
@@ -132,6 +130,7 @@ window.SP = window.SP || {};
   /* ---------- Импорт GPS ---------- */
 
   function importGpsFile(file) {
+    showMsg("Чтение GPS: " + esc(file.name) + "…", "loading");
     var r = new FileReader();
     r.onload = function () {
       try {
@@ -191,7 +190,8 @@ window.SP = window.SP || {};
     var map = SP.app.map;
     map.clearItems();
     var input = SP.plan.getInput();
-    if (input) map.setBaseGraph(input.nodes, input.edges);
+    var stats = input ? map.setBaseGraph(input.nodes, input.edges) : map.setBaseGraph([], []);
+    if (SP.app.noteGraph) SP.app.noteGraph(stats);
     var plan = SP.plan.getPlan();
     if (plan) {
       map.addItem("windrows", { type: "MultiLineString", coordinates: plan.windrows.map(function (w) { return w.geometry.coordinates; }) },
@@ -234,9 +234,12 @@ window.SP = window.SP || {};
   function renderTimeline() {
     var box = $("anTl");
     if (!A.gps.length) {
-      box.innerHTML = "<p class='muted'>Нет GPS-точек. Импортируйте CSV/JSON или сгенерируйте демотреки.</p>";
+      SP.ui.setState(box, "empty");
+      box.innerHTML = SP.ui.emptyBlock("Нет GPS-точек",
+        "Импортируйте CSV/JSON или нажмите «Демотреки (план vs факт)».");
       return;
     }
+    SP.ui.setState(box, null);
     var t0 = Infinity, t1 = -Infinity;
     A.gps.forEach(function (p) { t0 = Math.min(t0, p.t); t1 = Math.max(t1, p.t); });
     if (A.fromT !== null) t0 = Math.min(t0, A.fromT);
@@ -300,9 +303,12 @@ window.SP = window.SP || {};
   function renderNotes() {
     var box = $("notesList");
     if (!A.notes.length) {
-      box.innerHTML = "<p class='muted'>Пометок по смене нет.</p>";
+      SP.ui.setState(box, "empty");
+      box.innerHTML = SP.ui.emptyBlock("Пометок по смене нет",
+        "Пометки оператора сохраняются в localStorage по смене (план + дата).");
       return;
     }
+    SP.ui.setState(box, null);
     box.innerHTML = A.notes.map(function (n, i) {
       var r = REASONS.find(function (x) { return x.code === n.reason; }) || {};
       return "<div class='note lvl-" + esc(n.level) + "'>" +

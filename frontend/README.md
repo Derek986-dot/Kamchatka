@@ -20,6 +20,44 @@
 | `js/data-demo.js` | встроенный демо-вход/план (большой generated-файл) |
 | `test/` | Node smoke/dom-тесты без зависимостей |
 
+## Экраны и состояния (WEB-02)
+
+Макет согласован до добавления новых экранов: у каждого экрана есть явные
+состояния `loading`, `empty`, `error`, и все они показываются одним компонентом
+сообщения. Классы состояний — `.is-loading`, `.is-empty`, `.is-error` (плюс
+`.is-ok`, `.is-warn`, `.is-info`) — работают и на `.msg`, и на контейнерах
+(`#tlBox`, `#anTl`, `#notesList`, `#sheetBox`, `#status`).
+
+| Экран | loading | empty | error |
+|---|---|---|---|
+| Планирование (`index.html#tab-plan`) | чтение импортируемого файла и расчёт на backend: `#planMsg.is-loading`, `#btnBuild[aria-busy=true]` | нет входа/плана — `#planMsg.is-empty`; нет таймлайнов — `#tlBox.is-empty`; нет маршрутного листа — `#sheetBox.is-empty`; нет диагностики — `#diagBox.is-empty` | отказ импорта и ошибка backend — `#planMsg.is-error` (role=alert, aria-live=assertive) |
+| Анализ (`index.html#tab-analytics`) | чтение GPS-файла — `#anMsg.is-loading` | нет GPS — `#anMsg.is-empty`, `#anTl.is-empty`; нет пометок — `#notesList.is-empty` | ошибка импорта GPS / localStorage — `#anMsg.is-error` |
+| Карта города (`city-map.html`) | загрузка встроенного графа и файла — `#status.is-loading` | граф не пришёл — `#status.is-empty` + оверлей `#empty.is-empty` | битый JSON/GeoJSON — `#status.is-error` |
+
+Общий компонент — `SP.ui.message(el, state, html)` и `SP.ui.emptyBlock(title, hint)`
+в `js/util.js`: один класс `.msg.is-<state>`, один `aria-live`-контракт, один
+вид. Новые статусы добавляются через `SP.ui.STATES`, а не собственной разметкой.
+
+### Доступность
+
+- **Клавиатура.** Первый `Tab` — ссылка «Перейти к содержимому» (`#tab-plan`).
+  Вкладки — ARIA tabs: `role="tablist"`, `aria-selected`, стрелки ←/→, Home/End.
+  Файловый импорт — `input.sr-only` внутри `label.btn` (фокусируется, открывается
+  Enter/Space). Карта города: `canvas[tabindex=0]`, стрелки — сдвиг, `+`/`−` —
+  масштаб, `0` — вся карта.
+- **Фокус.** Видимое кольцо `:focus-visible` (3 px `#1d4ed8`, offset 2 px) на
+  кнопках, вкладках, полях, `summary`, ссылках и карте.
+- **Статусы.** `#planMsg`, `#anMsg`, `#graphNote`, `#apiStatus`, `#shiftInfo`,
+  `#anInfo`, `#status`, `#signalStatus` — `role="status"` + `aria-live="polite"`;
+  ошибки объявляются как `role="alert"` + `aria-live="assertive"`.
+- **Подписи.** У каждого `input`/`select`/`textarea` есть `label` (обёртка или
+  `for`); у иконочных кнопок (`−`, `+`) — `aria-label`.
+- **Контраст.** Текст — не ниже WCAG AA 4.5:1 на светлом фоне (проверяется
+  `test/a11y-static.js`); базовые линии графа — не ниже 3:1 как графика.
+- **Мобильная ширина 360 px.** `@media (max-width: 420px)` в `css/style.css` и в
+  `city-map.html`: без горизонтального скролла, карта 300 px, подписи таймлайна
+  не обрезаются.
+
 ## Запуск
 
 ### С backend (рекомендуется)
@@ -108,7 +146,8 @@ input imported (S.input)
 cd frontend
 node test/smoke.js       :: чистые функции, GPS, демо, CSV
 node test/api-smoke.js   :: клиент /api/* (online/offline, тело запроса)
-node test/dom-static.js  :: id из JS есть в index.html, порядок скриптов
+node test/dom-static.js  :: id из JS, aria-live/подписи/фокус, состояния loading|empty|error
+node test/a11y-static.js :: контраст WCAG AA, подписи city-map, 360 px, клавиатура
 node test/dom-smoke.js   :: мини-DOM: демо, смена/сдвиг, импорт, лист, пометки
 ```
 

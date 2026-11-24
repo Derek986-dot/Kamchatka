@@ -116,6 +116,39 @@ window.SP = window.SP || {};
     return null;
   };
 
+  /* ---------- Общий компонент сообщения/состояния ----------
+     Один визуальный язык для статусов на всех экранах:
+       .msg.is-ok | .is-err | .is-warn | .is-loading | .is-empty | .is-info
+     Состояние объявляется в aria-live, поэтому скринридер слышит статус. */
+  SP.ui = SP.ui || {};
+  SP.ui.STATES = ["ok", "err", "warn", "loading", "empty", "info"];
+  SP.ui.normState = function (state) {
+    return SP.ui.STATES.indexOf(state) >= 0 ? state : "info";
+  };
+  SP.ui.message = function (el, state, html) {
+    if (!el) return null;
+    var s = SP.ui.normState(state);
+    el.className = "msg is-" + s;
+    el.setAttribute("data-state", s);
+    // Ошибки объявляем настойчиво, остальное — вежливо.
+    el.setAttribute("role", s === "err" ? "alert" : "status");
+    el.setAttribute("aria-live", s === "err" ? "assertive" : "polite");
+    el.innerHTML = html === null || html === undefined ? "" : String(html);
+    el.hidden = false;
+    return el;
+  };
+  /* Переключить класс состояния у произвольного контейнера (список, карточка). */
+  SP.ui.setState = function (el, state) {
+    if (!el || !el.classList) return;
+    SP.ui.STATES.forEach(function (s) { el.classList.remove("is-" + s); });
+    if (state) el.classList.add("is-" + SP.ui.normState(state));
+  };
+  /* Пустое состояние: заголовок + подсказка. Текст экранируется. */
+  SP.ui.emptyBlock = function (title, hint) {
+    return "<div class='state-block'><div class='state-title'>" + SP.escapeHtml(title) + "</div>" +
+      (hint ? "<p class='state-hint'>" + SP.escapeHtml(hint) + "</p>" : "") + "</div>";
+  };
+
   /* Валидация координат WGS84. */
   SP.validCoord = function (lat, lon) {
     return isFinite(lat) && isFinite(lon) &&
