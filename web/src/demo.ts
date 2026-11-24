@@ -116,24 +116,25 @@ const PLAN_COLORS = [
 
 /** Adapt a real shiftplan plan.json (edge geometry from the city graph). */
 export function vehiclesFromPlan(plan: Plan): Vehicle[] {
-  return plan.vehicles.map((vehicle, index) => ({
+  const source = Array.isArray(plan?.vehicles) ? plan.vehicles : [];
+  return source.map((vehicle, index) => ({
     id: vehicle.id,
     class: vehicle.class,
     color: PLAN_COLORS[index % PLAN_COLORS.length],
-    timeline: vehicle.timeline
+    timeline: (Array.isArray(vehicle.timeline) ? vehicle.timeline : [])
       .map((segment) => {
         const geometry = segment.geometry;
         let coordinates: LonLat[] = [];
-        if (geometry?.type === "LineString") {
+        if (geometry?.type === "LineString" && Array.isArray(geometry.coordinates)) {
           coordinates = geometry.coordinates as LonLat[];
-        } else if (geometry?.type === "Point") {
-          const point = geometry.coordinates as LonLat;
+        } else if (geometry?.type === "Point" && Array.isArray(geometry.coordinates)) {
+          const point = geometry.coordinates as unknown as LonLat;
           coordinates = [point, point];
         }
         return {
           kind: segment.kind as SegmentKind,
-          start_s: segment.start_s,
-          end_s: segment.end_s,
+          start_s: Number(segment.start_s) || 0,
+          end_s: Number(segment.end_s) || 0,
           edge_id: segment.edge_id,
           street: segment.street,
           pass: segment.pass,

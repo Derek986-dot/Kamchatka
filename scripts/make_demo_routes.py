@@ -436,7 +436,7 @@ def within_bbox(way, bbox):
 
 def snow_profile(snow_cm):
     """Snow depth drives pace, passes, load/dump time and truck trips."""
-    snow_cm = max(0.0, float(snow_cm or 0.0))
+    snow_cm = max(0.0, min(60.0, float(snow_cm or 0.0)))
     return {
         "snow_cm": snow_cm,
         "work_factor": 1.0 + max(0.0, snow_cm - 4.0) * 0.06,
@@ -450,6 +450,24 @@ def snow_profile(snow_cm):
 
 def build_plan(graph, plow_count, loader_count, truck_count, ways_per_plow,
                bbox=None, snow_cm=8.0):
+    try:
+        plow_count = int(plow_count)
+        loader_count = int(loader_count)
+        truck_count = int(truck_count)
+        ways_per_plow = int(ways_per_plow)
+    except (TypeError, ValueError):
+        raise SystemExit("количество машин должно быть целым числом") from None
+    if not 1 <= plow_count <= 50:
+        raise SystemExit("плугов должно быть от 1 до 50")
+    if not 0 <= loader_count <= 50:
+        raise SystemExit("погрузчиков должно быть от 0 до 50")
+    if not 1 <= truck_count <= 200:
+        raise SystemExit("самосвалов должно быть от 1 до 200")
+    if truck_count and loader_count < 1:
+        raise SystemExit("для погрузки нужен хотя бы один погрузчик")
+    if not 1 <= ways_per_plow <= 20:
+        raise SystemExit("улиц на плуг должно быть от 1 до 20")
+
     router = Router(graph)
     ways = candidate_ways(graph)
     if bbox is not None:

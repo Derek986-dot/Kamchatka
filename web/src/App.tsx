@@ -117,7 +117,8 @@ export function App() {
     setSelectedDeviationId(result.analytics.deviations[0]?.id ?? null);
 
     const segments = result.plan.vehicles.reduce((sum, item) => sum + item.timeline.length, 0);
-    return `Снег ${params.snow} см · ${loaded.length} машин · ${segments} сегментов · район ${result.bbox
+    const snowCm = Number(result.plan.meta?.snow_cm ?? params.snow);
+    return `Снег ${snowCm} см · ${loaded.length} машин · ${segments} сегментов · район ${result.bbox
       .map((value) => Number(value).toFixed(3))
       .join(", ")}`;
   };

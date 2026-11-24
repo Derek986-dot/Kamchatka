@@ -176,3 +176,13 @@ jobs:
       - name: GPS matcher benchmark
         run: PYTHONPATH=backend/shiftplan python backend/shiftplan/bench_match.py
 
+  scenarios:
+    name: scenario suite (API + generator)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - name: Run stdlib scenario suite
+        run: python3 tests/backend/test_scenarios.py -v
+

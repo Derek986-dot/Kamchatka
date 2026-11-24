@@ -420,13 +420,28 @@ def _build_demo_plan(payload):
 
     generator = _demo_generator()
     snow_cm = payload.get("snow_cm", 8)
+
+    def count(name, default, minimum, maximum):
+        raw = payload.get(name, contractor.get(name, default))
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            raise ApiError(400, f"{name}: ожидается целое число") from None
+        if not minimum <= value <= maximum:
+            raise ApiError(400, f"{name}: допустимо от {minimum} до {maximum}")
+        return value
+
+    plows = count("plows", 5, 1, 50)
+    loaders = count("loaders", 2, 0, 50)
+    trucks = count("trucks", 4, 1, 200)
+    ways_per_plow = count("ways_per_plow", 4, 1, 20)
     try:
         plan = generator.build_plan(
             graph,
-            int(contractor.get("plows", 5)),
-            int(contractor.get("loaders", 2)),
-            int(contractor.get("trucks", 4)),
-            int(payload.get("ways_per_plow", 4)),
+            plows,
+            loaders,
+            trucks,
+            ways_per_plow,
             bbox=bbox,
             snow_cm=snow_cm,
         )
