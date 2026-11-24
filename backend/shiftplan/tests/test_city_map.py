@@ -17,6 +17,7 @@
 Плуг П-01: старт/финиш 1, габарит 2.0, отвал 3.0, зазор 0.5.
 """
 import json
+import math
 import os
 import sys
 
@@ -30,8 +31,9 @@ from shiftplan.city_map import (  # noqa: E402
     CityMapError, build_shiftplan_input, load_city_graph, load_scenario,
     main as city_main,
 )
+from shiftplan.city_graph import validate_city_graph  # noqa: E402
 from shiftplan.model import Problem, load_problem  # noqa: E402
-from shiftplan.router import build_routers  # noqa: E402
+from shiftplan.router import Router, build_routers  # noqa: E402
 from shiftplan.plows import build_tasks  # noqa: E402
 from shiftplan.plan import build_plan  # noqa: E402
 from shiftplan.hgs_plows import build_hgs_instance  # noqa: E402
@@ -76,7 +78,9 @@ def city_graph():
 def scenario():
     return {
         "meta": {"name": "tiny scenario", "priority_weights": {"1": 10.0,
-                 "3": 1.0}, "clearance_m": 0.5, "snow_cm": 8.0},
+                 "3": 1.0}, "clearance_m": 0.5, "snow_cm": 8.0,
+                 "zone": "test-zone", "tz": "Asia/Kamchatka",
+                 "scale_start_utc": "2026-11-24T08:00:00+12:00"},
         "vehicles": {
             "plows": [{"id": "П-01", "blade_width_m": 3.0, "width_m": 2.0,
                        "v_work_kmh": 15.0, "v_empty_kmh": 60.0,
@@ -167,13 +171,75 @@ def test_shared_lane_cleaned_once(adapted):
     assert by_id2["500:5>6"]["required"] is True
 
 
-def test_zero_length_dropped_with_diag():
+def test_zero_length_is_rejected_with_edge_context():
     graph = city_graph()
     graph["edges"].append(_e("900", 3, 9, oneway=True, lanes=1, lanes_dir=1,
                              width=4.0, length=0.0))
-    data, diag = build_shiftplan_input(graph, scenario())
-    assert "900:3>9" in diag["dropped_zero_length"]
-    assert "900:3>9" not in {e["id"] for e in data["edges"]}
+    with pytest.raises(CityMapError) as ei:
+        build_shiftplan_input(graph, scenario())
+    assert "900:3>9" in str(ei.value) and ".length_m:" in str(ei.value)
+
+
+def test_city_graph_schema_and_js_wrapper(tmp_path):
+    graph = city_graph()
+    assert validate_city_graph(graph) == []
+    wrapped = tmp_path / "graph.js"
+    wrapped.write_text("window.GRAPH_DATA=" + json.dumps(graph) + ";\n",
+                       encoding="utf-8")
+    assert load_city_graph(str(wrapped)) == graph
+
+
+@pytest.mark.parametrize(("mutation", "expected"), [
+    (lambda e: e.pop("u"), ".u:"),
+    (lambda e: e.update(length_m=0), ".length_m:"),
+    (lambda e: e.update(geometry=[[158.6, 53.0]]), ".geometry:"),
+    (lambda e: e.update(lanes=0), ".lanes:"),
+    (lambda e: e.update(oneway="sometimes"), ".oneway:"),
+])
+def test_city_graph_schema_errors_are_addressed(mutation, expected):
+    graph = city_graph()
+    mutation(graph["edges"][0])
+    errors = validate_city_graph(graph)
+    assert any(expected in error and "100:1>2" in error for error in errors)
+
+
+def test_osm_signals_snap_to_nodes_and_diagnose_unmatched():
+    points = [
+        {"id": "osm-2", "lon": 158.602, "lat": 53.0, "cycle_s": 90},
+        {"id": "osm-3", "lon": 158.603, "lat": 53.0},
+        {"id": "ksodd-no-coordinates", "address": "центр"},
+    ]
+    data, diag = build_shiftplan_input(city_graph(), scenario(),
+                                       signal_points=points)
+    by_node = {signal["node"]: signal for signal in data["traffic_lights"]}
+    assert by_node[2]["avg_delay_s"] == 30.0  # explicit scenario wins
+    assert by_node[3]["avg_delay_s"] == 20.0  # documented fallback
+    assert diag["signals"]["matched"] == 2
+    assert diag["signals"]["duplicates"] == 1
+    assert diag["signals"]["unmatched"] == 1
+
+
+def test_router_adds_average_signal_delay(adapted):
+    data, _ = adapted
+    with_signal = Router(Problem(data), 2.0, 10.0)
+    signaled_time, _, _ = with_signal.travel_path(1, 2)
+    plain = dict(data, traffic_lights=[])
+    plain_time, _, _ = Router(Problem(plain), 2.0, 10.0).travel_path(1, 2)
+    assert signaled_time - plain_time == pytest.approx(30.0)
+
+
+def test_problem_uses_and_offsets_full_edge_polyline(problem):
+    edge = problem.edge_by_id["300:3>4"]
+    assert problem.edge_geometry(edge) == edge["geometry"]
+    curved = [[158.6, 53.0], [158.601, 53.0], [158.601, 53.001]]
+    shifted = problem.offset_right(curved, 2.0)
+    assert len(shifted) == 3
+    assert abs(shifted[1][0] - curved[1][0]) > 1e-6
+    assert abs(shifted[1][1] - curved[1][1]) > 1e-6
+    reversal = problem.offset_right([[158.6, 53.0], [158.601, 53.0],
+                                     [158.6, 53.0]], 2.0)
+    assert len(reversal) == 4
+    assert all(math.isfinite(v) for p in reversal for v in p)
 
 
 def test_validation_errors_list_problem_points():
@@ -307,3 +373,26 @@ def test_cli_main_roundtrip(tmp_path):
     assert rc == 0
     p2 = load_problem(str(out2))
     assert 0 < sum(1 for e in p2.edges if e["required"]) < len(p2.edges)
+    saved = json.loads(out_path.read_text(encoding="utf-8"))
+    assert saved["meta"]["scale_start_utc"] == scenario()["meta"]["scale_start_utc"]
+
+
+def test_cli_loads_js_signal_sources_and_applies_meta_overrides(tmp_path):
+    graph_path = tmp_path / "city.json"
+    graph_path.write_text(json.dumps(city_graph()), encoding="utf-8")
+    scen_path = tmp_path / "scenario.json"
+    scen_path.write_text(json.dumps(scenario()), encoding="utf-8")
+    signal_path = tmp_path / "signals.js"
+    signal_path.write_text("window.OSM_SIGNALS_DATA = " + json.dumps([
+        {"id": 77, "lon": 158.603, "lat": 53.0}
+    ]) + ";", encoding="utf-8")
+    out = tmp_path / "out.json"
+    assert city_main([str(graph_path), str(scen_path), str(out),
+                      "--signals", str(signal_path), "--zone", "zone-2",
+                      "--tz", "Asia/Kamchatka",
+                      "--scale-start-utc", "2026-11-24T09:00:00+12:00"]) == 0
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["meta"]["zone"] == "zone-2"
+    assert data["meta"]["scale_start_utc"] == "2026-11-24T09:00:00+12:00"
+    assert any(tl["node"] == 3 and tl["avg_delay_s"] == 20
+               for tl in data["traffic_lights"])

@@ -30,7 +30,8 @@ HGS — внешний бинарник.
 |---|---|---|---|
 | `python backend/api/server.py` | корень | HTTP | HTTP + статика |
 | `python -m shiftplan.cli IN OUT` | `backend/shiftplan` | `input.json` / `.xlsx` | `plan.json` |
-| `python backend/city_map.py GRAPH SCENARIO OUT` | корень | graph + scenario | `input.json` |
+| `python -m shiftplan.city_map GRAPH SCENARIO OUT` | `backend/shiftplan` | graph + scenario | `input.json` |
+| `python backend/city_map.py GRAPH SCENARIO OUT` | корень | compatibility alias | `input.json` |
 | `python -m shiftplan.simulator --map IN --out DIR` | `backend/shiftplan` | `input.json` | synthetic days |
 | `python -m shiftplan.simulator.demo --map IN --out DIR` | `backend/shiftplan` | `input.json` | `demo_report.json` |
 | `python -m analytics.simulate` / `analytics.demo` | `backend/shiftplan` | то же | старые имена-обёртки |
@@ -101,12 +102,16 @@ end_s:number, geometry:Point|LineString, ...}`.
 
 ## 3. City-адаптер
 
-`backend/city_map.py` — канонический (умеет `window.GRAPH_DATA=`):
+Каноническая реализация находится в `shiftplan.city_graph`; оба CLI используют
+её. Она читает чистый JSON и `window.GRAPH_DATA={...};`, не исполняя JavaScript,
+и валидирует уникальность ID, координаты, концы рёбер, длины, полосы и геометрию.
 
 ```bat
-python backend/city_map.py data/maps/graph_city_data.js ^
-  data/examples/city_map_scenario_smoke.json out/input_city.json ^
-  --snow-cm 8 --diag out/diag_city.json
+cd backend/shiftplan
+python -m shiftplan.city_map ../../data/maps/graph_city_data.js ^
+  ../../data/examples/city_map_scenario_smoke.json out/input_city.json ^
+  --snow-cm 8 --signals ../../data/maps/signals_osm.js ^
+  --signals ../../data/maps/signals_ksodd.js --diag out/diag_city.json
 ```
 
 Вход:
@@ -119,12 +124,17 @@ python backend/city_map.py data/maps/graph_city_data.js ^
 | `--bbox` | `minlon,minlat,maxlon,maxlat` | отбор required |
 | `--edges-file` | txt | id рёбер по одному на строку |
 | `--diag` | path | JSON-диагностика |
+| `--signals FILE` | JS/JSON/GeoJSON/CSV | можно повторять; точки привязываются к узлу в радиусе 30 м |
+| `--zone`, `--tz`, `--scale-start-utc` | text | метаданные для snapshot; перекрывают сценарий |
 
-Выход: `input.json` по контракту §1 + `diagnostics`
-(`width`, `shared_pairs`, `dropped_zero_length`, `required_selected`).
+Светофоры сливаются по узлу; задержка берётся из явного `avg_delay_s`,
+иначе `cycle_s/2`, иначе 20 секунд. Непривязанные сигналы, в том числе
+адресные записи КСОДД без координат, отражаются в `diag.signals`.
 
-Пакетная копия `shiftplan/city_map.py` пока остаётся для тестов, но не умеет
-JS-обёртку (F-02/F-06). Для продукта используйте `backend/city_map.py`.
+Выход: `input.json` по контракту §1. Передавать `zone`, `tz` и
+`scale_start_utc` можно в `scenario.meta` или CLI. Для атомарного выпуска
+плана и snapshot используйте `shiftplan.cli --snapshot PATH`; оба файла
+проверяются и подготавливаются до замены целевых файлов.
 
 ## 4. HTTP API
 

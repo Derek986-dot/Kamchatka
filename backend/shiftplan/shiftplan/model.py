@@ -113,21 +113,65 @@ class Problem:
         return [self.nodes[node][0], self.nodes[node][1]]
 
     def edge_geometry(self, edge):
+        geometry = edge.get("geometry")
+        if isinstance(geometry, (list, tuple)) and len(geometry) >= 2:
+            return [[float(point[0]), float(point[1])] for point in geometry]
         return [self.node_lonlat(edge["from_node"]),
                 self.node_lonlat(edge["to_node"])]
 
     @staticmethod
     def offset_right(line, dist_m):
-        """Сдвиг линии вправо по ходу (приближённо, метры -> градусы)."""
-        (x1, y1), (x2, y2) = line
-        dx, dy = x2 - x1, y2 - y1
-        norm = math.hypot(dx, dy) or 1e-12
-        # перпендикуляр вправо по ходу (lon, lat)
-        px, py = dy / norm, -dx / norm
-        m_per_deg_lon = 111320.0 * math.cos(math.radians((y1 + y2) / 2.0))
-        m_per_deg_lat = 111320.0
-        return [[x + px * dist_m / m_per_deg_lon, y + py * dist_m / m_per_deg_lat]
-                for x, y in line]
+        """Сдвиг вправо полилинии в локальной метрической проекции.
+
+        На острых/обратных углах строится скос вместо неограниченной miter-иглы.
+        """
+        points = [[float(p[0]), float(p[1])] for p in line]
+        compact = [points[0]] if points else []
+        for point in points[1:]:
+            if point != compact[-1]:
+                compact.append(point)
+        if len(compact) < 2 or not dist_m:
+            return compact
+
+        lat0 = sum(p[1] for p in compact) / len(compact)
+        sx = 111320.0 * max(abs(math.cos(math.radians(lat0))), 1e-6)
+        sy = 111320.0
+        origin = compact[0]
+        xy = [((p[0] - origin[0]) * sx, (p[1] - origin[1]) * sy)
+              for p in compact]
+        directions, normals = [], []
+        for a, b in zip(xy, xy[1:]):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            length = math.hypot(dx, dy)
+            directions.append((dx / length, dy / length))
+            normals.append((dy / length, -dx / length))
+
+        shifted = [(xy[0][0] + normals[0][0] * dist_m,
+                    xy[0][1] + normals[0][1] * dist_m)]
+        miter_limit = max(abs(dist_m) * 4.0, 0.05)
+        for i in range(1, len(xy) - 1):
+            prev_n, next_n = normals[i - 1], normals[i]
+            mx, my = prev_n[0] + next_n[0], prev_n[1] + next_n[1]
+            mlen = math.hypot(mx, my)
+            if mlen < 1e-8:  # 180-degree reversal: bevel the cusp.
+                for nx, ny in (prev_n, next_n):
+                    shifted.append((xy[i][0] + nx * dist_m,
+                                    xy[i][1] + ny * dist_m))
+                continue
+            mx, my = mx / mlen, my / mlen
+            denom = mx * next_n[0] + my * next_n[1]
+            scale = dist_m / denom if abs(denom) > 1e-8 else float("inf")
+            if not math.isfinite(scale) or abs(scale) > miter_limit:
+                shifted.extend(((xy[i][0] + prev_n[0] * dist_m,
+                                 xy[i][1] + prev_n[1] * dist_m),
+                                (xy[i][0] + next_n[0] * dist_m,
+                                 xy[i][1] + next_n[1] * dist_m)))
+            else:
+                shifted.append((xy[i][0] + mx * scale,
+                                xy[i][1] + my * scale))
+        shifted.append((xy[-1][0] + normals[-1][0] * dist_m,
+                        xy[-1][1] + normals[-1][1] * dist_m))
+        return [[origin[0] + x / sx, origin[1] + y / sy] for x, y in shifted]
 
 
 def _num(value):

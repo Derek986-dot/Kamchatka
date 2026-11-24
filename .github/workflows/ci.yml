@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main, algorithm, "algorithm/*", "integration/*"]
+    branches: [main, algorithm, "algorithm/*", "integration/*", "fix/*"]
   pull_request:
 
 jobs:
@@ -121,20 +121,33 @@ jobs:
           node test/api-smoke.js
           node test/dom-static.js
           node test/dom-smoke.js
+          node test/city-map-static.js
+          node test/city-map-performance.js
 
   city:
     name: city_map -> SWGI plan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       - name: Install python deps
         run: pip install -e "backend/shiftplan[test]" -c backend/shiftplan/constraints.txt
       - name: Adapter smoke
         run: |
           python backend/city_map.py data/maps/graph_city_data.js \
             data/examples/city_map_scenario_smoke.json /tmp/input_city.json \
+            --signals data/maps/signals_osm.js --signals data/maps/signals_ksodd.js \
             --diag /tmp/diag_city.json
+          PYTHONPATH=backend/shiftplan python -m shiftplan.city_map data/maps/graph_city_data.js \
+            data/examples/city_map_scenario_smoke.json /tmp/input_city_package.json \
+            --signals data/maps/signals_osm.js --signals data/maps/signals_ksodd.js
+          python -c "import json; a=json.load(open('/tmp/input_city.json')); b=json.load(open('/tmp/input_city_package.json')); assert a==b"
       - name: Plan smoke (no HGS required)
         working-directory: backend/shiftplan
-        run: python -m shiftplan.cli /tmp/input_city.json /tmp/plan_city.json --engine swgi
+        run: |
+          python -m shiftplan.cli /tmp/input_city.json /tmp/plan_city.json --engine swgi --snapshot /tmp/snapshot_city.json
+          python -c "from shiftplan.snapshot import validate_store; import json; validate_store(json.load(open('/tmp/snapshot_city.json')))"
+      - name: GPS matcher benchmark
+        run: PYTHONPATH=backend/shiftplan python backend/shiftplan/bench_match.py
 

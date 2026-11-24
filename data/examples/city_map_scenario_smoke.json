@@ -2,6 +2,9 @@
   "meta": {
     "name": "smoke: центр, микрозона",
     "comment": "smoke-тест city_map.py: graph_city_data.js, bbox-отбор центра",
+    "zone": "Petropavlovsk-Kamchatsky",
+    "tz": "Asia/Kamchatka",
+    "scale_start_utc": "2026-11-24T08:00:00+12:00",
     "clearance_m": 0.5,
     "priority_weights": {
       "1": 10.0,

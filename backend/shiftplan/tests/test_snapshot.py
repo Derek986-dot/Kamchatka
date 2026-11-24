@@ -26,8 +26,9 @@ from shiftplan.model import Problem  # noqa: E402
 from shiftplan.plan import build_plan  # noqa: E402
 from shiftplan.router import Router  # noqa: E402
 from shiftplan.snapshot import (  # noqa: E402
-    SNAPSHOT_SCHEMA, SnapshotError, build_version, graph_fingerprint,
-    hgs_build_id, issue_snapshot, new_store, validate_store,
+    GRAPH_SCHEMA_VERSION, SNAPSHOT_SCHEMA, SnapshotError, build_version,
+    graph_fingerprint, graph_payload, hgs_build_id, issue_snapshot, new_store,
+    validate_store,
 )
 from shiftplan.hgs_plows import resolve_hgs_binary, HgsBinaryNotFoundError  # noqa: E402
 import shiftplan.cli as cli  # noqa: E402
@@ -148,6 +149,7 @@ def test_snapshot_required_fields(tmp_path, swgi_plan):
     assert store["zone"] == "kamchatka-demo"
     graph_ver = graph_fingerprint(problem)
     assert store["graph"]["version"] == graph_ver
+    assert store["graph"]["graph_schema_version"] == GRAPH_SCHEMA_VERSION
     assert {e["id"] for e in store["graph"]["edges"]} == \
         {e["id"] for e in problem.edges}
 
@@ -227,6 +229,25 @@ def test_snapshot_bad_scale_start_rejected(tmp_path):
     with pytest.raises(SnapshotError):
         issue_snapshot(str(tmp_path / "s.json"), problem, plan,
                        engine="swgi", issued_at_utc=ISSUED_1)
+
+
+def test_snapshot_contains_edge_geometry_and_accepts_legacy_graph(tmp_path):
+    problem = _demo_problem()
+    problem.edges[0]["geometry"] = [[158.0, 53.0], [158.001, 53.0],
+                                     [158.002, 53.001]]
+    payload = graph_payload(problem)
+    assert payload["graph_schema_version"] == "city-graph/1"
+    assert {edge["id"]: edge for edge in payload["edges"]}[
+        problem.edges[0]["id"]]["geometry"] == problem.edges[0]["geometry"]
+
+    # Historic stores omitted geometry/schema metadata; continue to accept them.
+    store = new_store(problem, build_version(problem,
+                         build_plan(problem, engine="swgi"), engine="swgi",
+                         issued_at_utc=ISSUED_1))
+    store["graph"].pop("graph_schema_version")
+    for edge in store["graph"]["edges"]:
+        edge.pop("geometry", None)
+    assert validate_store(store)
 
 
 # ------------------------------------------------------ шаги
@@ -428,6 +449,52 @@ def test_cli_snapshot_error_is_clean(tmp_path, capsys):
                    "--snapshot", str(tmp_path / "s.json")])
     assert rc == 2
     assert "scale_start_utc" in capsys.readouterr().err
+
+
+def test_cli_snapshot_error_keeps_existing_outputs(tmp_path, capsys):
+    src = str(tmp_path / "input.json")
+    with open(INPUT, encoding="utf-8") as f:
+        data = json.load(f)
+    with open(src, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    plan_path = tmp_path / "plan.json"
+    snapshot_path = tmp_path / "snapshot.json"
+    plan_path.write_text("previous plan\n", encoding="utf-8")
+    snapshot_path.write_text('{"store_schema":"unsupported"}\n',
+                             encoding="utf-8")
+    rc = cli.main([src, str(plan_path), "--engine", "swgi",
+                   "--snapshot", str(snapshot_path)])
+    assert rc == 2
+    assert plan_path.read_text(encoding="utf-8") == "previous plan\n"
+    assert snapshot_path.read_text(encoding="utf-8") == \
+        '{"store_schema":"unsupported"}\n'
+    assert not list(tmp_path.glob(".shiftplan-*.tmp"))
+
+
+def test_cli_pair_replace_rolls_back_first_file_on_second_failure(tmp_path,
+                                                                   monkeypatch):
+    first, second = tmp_path / "plan.json", tmp_path / "snapshot.json"
+    first.write_text("old plan", encoding="utf-8")
+    second.write_text("old snapshot", encoding="utf-8")
+    staged_first, staged_second = tmp_path / "plan.tmp", tmp_path / "snapshot.tmp"
+    staged_first.write_text("new plan", encoding="utf-8")
+    staged_second.write_text("new snapshot", encoding="utf-8")
+    real_replace = os.replace
+    calls = 0
+
+    def fail_second_replace(src, dst):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("simulated disk error")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(cli.os, "replace", fail_second_replace)
+    with pytest.raises(OSError, match="simulated disk error"):
+        cli._commit_outputs([(str(staged_first), str(first)),
+                             (str(staged_second), str(second))])
+    assert first.read_text(encoding="utf-8") == "old plan"
+    assert second.read_text(encoding="utf-8") == "old snapshot"
 
 
 def test_minimal_example_valid():
