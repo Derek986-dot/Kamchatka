@@ -125,6 +125,7 @@ jobs:
           node test/api-smoke.js
           node test/dom-static.js
           node test/dom-smoke.js
+          node test/a11y-static.js
           node test/city-map-static.js
           node test/city-map-performance.js
 
