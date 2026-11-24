@@ -66,6 +66,8 @@ import math
 import os
 import re
 
+from .console import configure_stdio
+
 _GRAPH_WRAPPER_PREFIX = "window.GRAPH_DATA="
 _SIGNAL_WRAPPERS = ("window.OSM_SIGNALS_DATA", "window.KSODD_SIGNALS")
 
@@ -667,6 +669,7 @@ def _parse_bbox(text):
 
 
 def main(argv=None):
+    configure_stdio()
     ap = argparse.ArgumentParser(
         description="Городская карта (road_graph_project, JSON или "
                     "window.GRAPH_DATA=.js) + сценарий смены -> входной JSON "

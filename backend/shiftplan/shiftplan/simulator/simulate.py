@@ -55,6 +55,7 @@ import random
 import sys
 from datetime import date, datetime, timedelta, timezone
 
+from shiftplan.console import configure_stdio  # noqa: E402
 from shiftplan.model import Problem  # noqa: E402
 from shiftplan.plan import build_plan  # noqa: E402
 from shiftplan.snapshot import build_version, validate_store  # noqa: E402
@@ -1097,6 +1098,7 @@ def route_diversity(day_results, out_root):
 
 # ------------------------------------------------------------------ CLI
 def main(argv=None):
+    configure_stdio()
     ap = argparse.ArgumentParser(
         prog="shiftplan.simulator",
         description="Генератор ежедневных синтетических смен (аналитика)")

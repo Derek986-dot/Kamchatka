@@ -16,9 +16,10 @@ excel = ["openpyxl>=3.1,<4"]
 test = ["pytest>=8,<10", "openpyxl>=3.1,<4"]
 
 [tool.setuptools]
-packages = ["shiftplan", "shiftplan.analytics", "shiftplan.simulator",
-  "analytics"]
-py-modules = ["xlsx_io", "make_input"]
+# Только пакет shiftplan: top-level имена `analytics`, `xlsx_io` и `make_input`
+# больше не устанавливаются в site-packages (это общие имена, они конфликтовали
+# с чужими пакетами). Обёртки совместимости остаются в дереве исходников.
+packages = ["shiftplan", "shiftplan.analytics", "shiftplan.simulator"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

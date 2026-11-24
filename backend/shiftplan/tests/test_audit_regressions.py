@@ -238,3 +238,25 @@ def test_input_json_carries_the_day_scale_start(tmp_path, monkeypatch):
                     hgs_time_limit=1, hgs_seed=1, out_dir=str(out_dir))
     written = json.loads((out_dir / "input.json").read_text(encoding="utf-8"))
     assert written["meta"]["scale_start_utc"].startswith("2026-11-25")
+
+
+# --------------------------------------------- консоль без кириллицы (cp1252)
+@pytest.mark.parametrize("module", ["shiftplan.cli", "shiftplan.simulator",
+                                    "shiftplan.city_map",
+                                    "shiftplan.simulator.demo"])
+def test_help_survives_non_cyrillic_console(module):
+    """`--help` печатает справку, а не падает UnicodeEncodeError.
+
+    На Windows с cp1252/cp437 argparse падал на первой же русской строке
+    описания; лечится configure_stdio() в начале main().
+    """
+    import subprocess
+
+    env = dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
+    proc = subprocess.run([sys.executable, "-m", module, "--help"],
+                          capture_output=True, env=env, cwd=ROOT, timeout=120)
+    text = (proc.stdout + proc.stderr).decode("utf-8", "replace")
+    assert proc.returncode == 0, text[-400:]
+    assert "usage:" in text
+    assert "UnicodeEncodeError" not in text
+    assert "Traceback" not in text

@@ -1484,6 +1484,8 @@ def serve(db="analytics.sqlite", host="127.0.0.1", port=8080, *,
 
 
 if __name__ == "__main__":
+    from shiftplan.console import configure_stdio
+    configure_stdio()
     parser = argparse.ArgumentParser(description="local shift analytics dashboard")
     parser.add_argument("--db", default="analytics.sqlite",
                         help="SQLite analytics/protocol database")

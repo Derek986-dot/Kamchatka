@@ -29,6 +29,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from shiftplan.console import configure_stdio  # noqa: E402
 from shiftplan.hgs_plows import HgsError  # noqa: E402
 from shiftplan.model import load_problem  # noqa: E402
 from shiftplan.plan import build_plan  # noqa: E402
@@ -40,7 +41,7 @@ def _load_input(path):
     """JSON как есть; .xlsx -> импорт в JSON (xlsx_io) -> Problem."""
     if path.lower().endswith((".xlsx", ".xlsm")):
         try:
-            import xlsx_io
+            from shiftplan import xlsx_io
         except ImportError:  # pragma: no cover
             raise SystemExit("для Excel-входа нужен openpyxl: pip install openpyxl")
         tmpdir = tempfile.mkdtemp(prefix="shiftplan_xlsx_")
@@ -117,6 +118,7 @@ def _commit_outputs(staged_targets):
 
 
 def main(argv=None):
+    configure_stdio()
     ap = argparse.ArgumentParser(description="Расчёт смены снегоуборки")
     ap.add_argument("input", help="входной JSON или Excel (.xlsx)")
     ap.add_argument("output", help="куда записать план JSON")

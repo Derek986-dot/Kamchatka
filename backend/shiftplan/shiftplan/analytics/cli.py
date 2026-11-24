@@ -23,6 +23,7 @@ import argparse
 import json
 import sys
 
+from shiftplan.console import configure_stdio
 from .gps import ImportError_, get_report, import_gps, list_points, open_db
 
 
@@ -32,6 +33,7 @@ def _load_snapshot(path):
 
 
 def main(argv=None):
+    configure_stdio()
     ap = argparse.ArgumentParser(
         prog="shiftplan.analytics",
         description="Пакетный импорт GPS для аналитики смены")

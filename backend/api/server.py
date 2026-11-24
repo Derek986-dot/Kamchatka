@@ -45,6 +45,7 @@ TILE_USER_AGENT = "Snegoplan/0.1 (local pilot; Derek986-dot/Kamchatka)"
 sys.path.insert(0, os.path.join(BACKEND_DIR, "shiftplan"))
 
 from shiftplan import __version__  # noqa: E402
+from shiftplan.console import configure_stdio  # noqa: E402
 from shiftplan.hgs_plows import (  # noqa: E402
     HgsBinaryNotFoundError, HgsError, resolve_hgs_binary)
 from shiftplan.model import Problem  # noqa: E402
@@ -62,8 +63,8 @@ LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
 def _announce(text, ascii_text):
     """Напечатать приветствие, пережив консоль без кириллицы (cp1252/cp437).
 
-    ``print`` с кириллицей на такой консоли бросает UnicodeEncodeError и роняет
-    запуск сервера до первого запроса, поэтому есть ASCII-дубль.
+    ``configure_stdio()`` обычно уже переводит поток в UTF-8; ASCII-дубль
+    остаётся последней страховкой, если поток переконфигурировать нельзя.
     """
     try:
         print(text)
@@ -869,6 +870,7 @@ def make_server(host="127.0.0.1", port=8080, engine=DEFAULT_ENGINE):
 
 
 def main(argv=None):
+    configure_stdio()
     ap = argparse.ArgumentParser(description="HTTP API + frontend Снегоплана")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8080)
