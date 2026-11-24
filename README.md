@@ -83,8 +83,14 @@ cd backend\shiftplan && python -m pytest tests -q
 cd ..\..\frontend && node test/smoke.js && node test/api-smoke.js && node test/dom-static.js && node test/dom-smoke.js
 ```
 
-Без собранного HGS часть тестов skip/ожидаемо падает — это известный дефект
-`F-03` в `docs/PROJECT_ANALYSIS.md`; задачи на исправление — там же.
+Без собранного HGS тесты зелёные: `requires_hgs`-кейсы пропускаются
+(`ALG-03`), остальные проверяют SWGI и детерминированный конвейер.
+
+## Релиз
+
+Версия, чеклист выпуска и заметки к `v0.1.0` — в [`docs/RELEASE.md`](docs/RELEASE.md).
+Версия живёт в `backend/shiftplan/pyproject.toml` и `shiftplan.__version__`
+(синхронность проверяет тест), `GET /api/health` отдаёт её как `api_version`.
 
 ## Ограничения текущей сборки
 

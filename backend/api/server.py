@@ -37,12 +37,13 @@ FRONTEND_DIR = os.path.join(PROJECT_ROOT, "frontend")
 
 sys.path.insert(0, os.path.join(BACKEND_DIR, "shiftplan"))
 
+from shiftplan import __version__  # noqa: E402
 from shiftplan.hgs_plows import (  # noqa: E402
     HgsBinaryNotFoundError, HgsError, resolve_hgs_binary)
 from shiftplan.model import Problem  # noqa: E402
 from shiftplan.plan import build_plan  # noqa: E402
 
-API_VERSION = "0.1.0"
+API_VERSION = __version__
 MAX_BODY = 64 * 1024 * 1024  # 64 MiB: достаточно для city input.json
 PLAN_LOCK = threading.Lock()
 ENGINES = ("swgi", "hgs")

@@ -5,6 +5,7 @@
 | `PRODUCT.md` | продукт и кейс: проблема, роли, сценарии, критерии готовности, демо |
 | `ARCHITECTURE.md` | компоненты, потоки, границы, решения, техдолг |
 | `API.md` | HTTP-контракт backend'а (запросы/ответы/типы/коды) |
+| `RELEASE.md` | версия, чеклист релиза, заметки к `v0.1.0` |
 | `PROJECT_ANALYSIS.md` | исторический аудит, дефекты F-01…F-23, backlog T-01…T-20 |
 | `product/` | командный бэклог по предметам Карта/Алгоритм/Сайт, roadmap, метки, CSV для GitLab |
 | `legacy/` | старые README/START_HERE/CONTRACT/CITY_MAP/ANALYTICS/WORKLOG |
