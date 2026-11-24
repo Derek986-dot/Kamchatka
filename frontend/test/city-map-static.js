@@ -18,4 +18,6 @@ assert(html.includes('aria-live="polite"'),
   "load status should be announced to assistive technology");
 assert(worker.includes("JSON.parse(payload)") && worker.includes("type: \"progress\""),
   "worker should parse JSON and report download progress");
+assert(html.includes("esc(sourceNames[k]||k)"),
+  "coverage source names come from the graph file and must be escaped");
 console.log("city-map static: all checks passed");

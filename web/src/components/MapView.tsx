@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   GeoJSONSource,
   LngLatBounds,
@@ -149,6 +149,9 @@ export function MapView({
   const container = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<Map | null>(null);
   const markerRef = useRef<Marker | null>(null);
+  // Отмена устаревших запросов графа (панорамирование = поток мегабайтных ответов).
+  const graphAbort = useRef<AbortController | null>(null);
+  const graphRequest = useRef(0);
   const [ready, setReady] = useState(false);
   const [showBase, setShowBase] = useState(true);
   const callbacks = useRef({ onSelectVehicle, onSelectDeviation });
@@ -299,12 +302,20 @@ export function MapView({
           bounds.getNorth(),
         ];
         const zoom = map.getZoom();
+        // Отменяем предыдущий запрос: иначе ответ по старому bbox приходил
+        // позже актуального и на карте оставался граф другого района.
+        graphAbort.current?.abort();
+        const controller = new AbortController();
+        graphAbort.current = controller;
+        const requestId = ++graphRequest.current;
         void fetchGraphBbox(CITY_GRAPH, bbox, {
           maxEdges: zoom < 13 ? 6000 : zoom < 14.5 ? 12000 : 20000,
           priorityMax: zoom < 14.5 ? 2 : 3,
           simplify: zoom < 13 ? 0.00008 : zoom < 15 ? 0.00003 : 0.00001,
+          signal: controller.signal,
         }).then((data) => {
-          if (data) (map.getSource("base") as GeoJSONSource | undefined)?.setData(data);
+          if (!data || requestId !== graphRequest.current) return;
+          (map.getSource("base") as GeoJSONSource | undefined)?.setData(data);
         });
       };
       const scheduleGraph = () => {
@@ -320,6 +331,8 @@ export function MapView({
 
     return () => {
       window.clearTimeout(graphTimer);
+      graphAbort.current?.abort();
+      graphAbort.current = null;
       markerRef.current?.remove();
       markerRef.current = null;
       map.remove();

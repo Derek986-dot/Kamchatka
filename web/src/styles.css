@@ -231,3 +231,30 @@ body {
   .app { min-width: 0; }
   .workspace { grid-template-columns: 280px minmax(0, 1fr); }
 }
+
+/* Узкий экран (телефон/планшет): одна колонка, шапка переносится,
+   панель на всю ширину — раньше при 360 px оставалось 80 px карты. */
+@media (max-width: 600px) {
+  .app { min-width: 0; }
+  .header {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 8px 12px;
+  }
+  .header-right { flex-wrap: wrap; gap: 8px; width: 100%; }
+  .workspace,
+  .workspace.is-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .side { max-height: 46vh; overflow-y: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+  .main { min-height: 0; }
+  .inspector { min-width: 0; max-width: calc(100% - 24px); }
+  .map-legend { display: none; }
+  .summary { grid-template-columns: repeat(2, 1fr); }
+  .bbox-grid { grid-template-columns: 1fr 1fr; }
+  .timeline-axis,
+  .timeline-row { grid-template-columns: 88px minmax(0, 1fr); }
+  .toast { left: 12px; right: 12px; transform: none; text-align: center; }
+}

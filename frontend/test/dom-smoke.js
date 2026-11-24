@@ -233,6 +233,29 @@ ok(stored.length === 1 && storage[stored[0]].indexOf("X-1") >= 0, "пометк�
 ok(byId["anMsg"].className.indexOf("ok") >= 0, "сохранение пометки подтверждено сообщением");
 ok(byId["notesList"].innerHTML.indexOf("X-1") >= 0, "пометка отрисована в списке");
 
+// ---- смена плана перечитывает пометки (ключ = план + дата смены) ----
+var otherPlan = {
+  meta: { input: "other-plan", shift_s: [0, 28800] },
+  unreachable: [], road_events: [], windrows: [], leftovers: [], loads: [],
+  vehicles: [{ id: "Y-9", class: "plow", timeline: [{ kind: "work", start_s: 0, end_s: 600, edge_id: "A1", pass: 1 }] }],
+  metrics: { total: {}, plows: {} }
+};
+SP.plan.importPlan(JSON.stringify(otherPlan), "other-plan.json");
+ok(byId["notesList"].innerHTML.indexOf("X-1") < 0,
+  "после импорта другого плана пометки прошлой смены убраны из списка");
+ok(SP.analytics.state.notes.length === 0,
+  "после импорта другого плана список пометок пуст (не переезжает в чужую смену)");
+SP.plan.importPlan(JSON.stringify(userPlan), "user-plan.json");
+ok(byId["notesList"].innerHTML.indexOf("X-1") >= 0,
+  "при возврате к прежнему плану пометки той смены снова видны");
+
+// ---- план без metrics.plows отклоняется, а не ломает renderAll ----
+var noPlows = JSON.parse(JSON.stringify(userPlan));
+noPlows.metrics = { total: {} };
+var planErrors = SP.validatePlan(noPlows);
+ok(planErrors.some(function (e) { return e.indexOf("metrics.plows") >= 0; }),
+  "план без metrics.plows отклоняется с понятной ошибкой");
+
 // ---- WEB-05: 50k рёбер в canvas, без DOM-узла на ребро ----
 (function () {
   var bigSvg = new FakeEl("svg");

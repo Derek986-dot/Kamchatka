@@ -105,37 +105,68 @@ export interface BuildResult {
 
 export type LonLatBbox = [number, number, number, number];
 
+/**
+ * Таймауты запросов. Без них зависший backend (HGS, разбор 50 МБ графа,
+ * тайл-сервер) навсегда оставлял интерфейс в состоянии «Считаем план…».
+ */
+export const TIMEOUTS = {
+  health: 5_000,
+  demo: 20_000,
+  graph: 30_000,
+  contractors: 10_000,
+  build: 180_000,
+} as const;
+
+function timeoutSignal(ms: number) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  return { signal: controller.signal, done: () => clearTimeout(timer) };
+}
+
+function abortedError(ms: number): Error {
+  return new Error(`backend не ответил за ${Math.round(ms / 1000)} с`);
+}
+
 export async function fetchHealth(): Promise<Health | null> {
+  const { signal, done } = timeoutSignal(TIMEOUTS.health);
   try {
-    const response = await fetch("/api/health");
+    const response = await fetch("/api/health", { signal });
     if (!response.ok) return null;
     return (await response.json()) as Health;
   } catch {
     return null;
+  } finally {
+    done();
   }
 }
 
 export async function fetchDemoPlan(): Promise<Plan | null> {
+  const { signal, done } = timeoutSignal(TIMEOUTS.demo);
   try {
-    const response = await fetch("/api/plans/demo");
+    const response = await fetch("/api/plans/demo", { signal });
     if (!response.ok) return null;
     const payload = (await response.json()) as { plan?: Plan } | Plan;
     const plan = "plan" in payload && payload.plan ? payload.plan : (payload as Plan);
     return Array.isArray(plan.vehicles) && plan.vehicles.length ? plan : null;
   } catch {
     return null;
+  } finally {
+    done();
   }
 }
 
 export async function fetchDemoAnalytics(): Promise<AnalyticsDemo | null> {
+  const { signal, done } = timeoutSignal(TIMEOUTS.demo);
   try {
-    const response = await fetch("/api/analytics/demo");
+    const response = await fetch("/api/analytics/demo", { signal });
     if (!response.ok) return null;
     const payload = (await response.json()) as { demo?: AnalyticsDemo } | AnalyticsDemo;
     const demo = "demo" in payload && payload.demo ? payload.demo : (payload as AnalyticsDemo);
     return Array.isArray(demo.gps) ? demo : null;
   } catch {
     return null;
+  } finally {
+    done();
   }
 }
 
@@ -144,6 +175,7 @@ export interface GraphQuery {
   priorityMax?: number;
   simplify?: number;
   nodes?: boolean;
+  signal?: AbortSignal;
 }
 
 export async function fetchGraphBbox(
@@ -159,33 +191,42 @@ export async function fetchGraphBbox(
   });
   if (query.simplify != null) params.set("simplify", String(query.simplify));
   if (query.nodes) params.set("nodes", "1");
+  const { signal, done } = timeoutSignal(TIMEOUTS.graph);
   try {
     const response = await fetch(
       `/api/maps/${encodeURIComponent(name)}?${params.toString()}`,
+      { signal: query.signal ?? signal },
     );
     if (!response.ok) return null;
     return (await response.json()) as FeatureCollection<LineString | Point>;
   } catch {
     return null;
+  } finally {
+    done();
   }
 }
 export async function fetchContractors(): Promise<Contractor[]> {
+  const { signal, done } = timeoutSignal(TIMEOUTS.contractors);
   try {
-    const response = await fetch("/api/contractors");
+    const response = await fetch("/api/contractors", { signal });
     if (!response.ok) return [];
     const payload = (await response.json()) as { contractors?: Contractor[] };
     return Array.isArray(payload.contractors) ? payload.contractors : [];
   } catch {
     return [];
+  } finally {
+    done();
   }
 }
 
 export async function buildDemoPlan(request: BuildRequest): Promise<BuildResult | null> {
+  const { signal, done } = timeoutSignal(TIMEOUTS.build);
   try {
     const response = await fetch("/api/plans/build", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(request),
+      signal,
     });
     if (!response.ok) {
       const error = (await response.json().catch(() => null)) as
@@ -196,6 +237,11 @@ export async function buildDemoPlan(request: BuildRequest): Promise<BuildResult 
     const payload = (await response.json()) as BuildResult & { ok: boolean };
     return payload?.plan ? payload : null;
   } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw abortedError(TIMEOUTS.build);
+    }
     throw error instanceof Error ? error : new Error(String(error));
+  } finally {
+    done();
   }
 }

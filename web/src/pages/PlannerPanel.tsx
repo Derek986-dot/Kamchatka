@@ -159,7 +159,11 @@ export function PlannerPanel({ contractors, onBuild }: Props) {
       </Button>
 
       {message && (
-        <div className={`panel-message ${phase === "done" ? "ok" : phase === "error" ? "err" : ""}`}>
+        <div
+          className={`panel-message ${phase === "done" ? "ok" : phase === "error" ? "err" : ""}`}
+          role={phase === "error" ? "alert" : "status"}
+          aria-live={phase === "error" ? "assertive" : "polite"}
+        >
           {message}
         </div>
       )}
