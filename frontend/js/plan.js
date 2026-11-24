@@ -294,7 +294,7 @@ window.SP = window.SP || {};
     var m = S.plan && S.plan.metrics && S.plan.metrics.plows[v.id];
     var over = m && m.overtime_s > 0.5 ? " · <span class='bad'>переработка " + esc(SP.fmtDur(m.overtime_s)) + "</span>" : "";
     var h = "<div class='tl-row" + (S.selectedVehicle === v.id ? " active" : "") + "' data-v='" + esc(v.id) + "'>";
-    h += "<div class='tl-label' style='border-left:4px solid " + col + "'>" +
+    h += "<div class='tl-label' role='button' tabindex='0' aria-label='Машина " + esc(v.id) + "' style='border-left:4px solid " + col + "'>" +
       "<b>" + esc(v.id) + "</b><span class='muted'>" + esc(v.class) + "</span>" + over + "</div>";
     h += "<div class='tl-track'>";
     v.timeline.forEach(function (seg, i) {
@@ -325,14 +325,32 @@ window.SP = window.SP || {};
     box.innerHTML = "<div class='tl-axis'>" + axis + "</div>" +
       S.plan.vehicles.map(vehicleRow).join("");
     box.querySelectorAll(".tl-label").forEach(function (lbl) {
-      lbl.addEventListener("click", function () {
+      var pick = function () {
         selectVehicle(lbl.parentNode.getAttribute("data-v"), -1);
+      };
+      lbl.addEventListener("click", pick);
+      // Клавиатура: без этого машину можно было выбрать только мышью.
+      lbl.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
+          e.preventDefault();
+          pick();
+        }
       });
     });
     box.querySelectorAll(".seg").forEach(function (seg) {
-      seg.addEventListener("click", function (e) {
-        e.stopPropagation();
+      var pick = function (e) {
+        if (e) e.stopPropagation();
         selectVehicle(seg.getAttribute("data-v"), +seg.getAttribute("data-i"));
+      };
+      seg.addEventListener("click", pick);
+      seg.setAttribute("role", "button");
+      seg.setAttribute("tabindex", "0");
+      seg.setAttribute("aria-label", seg.getAttribute("title") || "сегмент маршрута");
+      seg.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
+          e.preventDefault();
+          pick(e);
+        }
       });
     });
   }
