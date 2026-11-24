@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 
 
 REPOSITORY = "Derek986-dot/Kamchatka"
-REF = "fix/track-map-issues"
+REF = "main"
 SOURCE_PATH = "data/maps/graph_city_data.js"
 EXPECTED_SHA256 = "c188006ab4af8f89b2bd44e07210aeb5062362564cd8d9db3250d3ab31618318"
 EXPECTED_SIZE = 52893254
