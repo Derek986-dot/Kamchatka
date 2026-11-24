@@ -1,5 +1,5 @@
 import type { FeatureCollection, LineString, Point } from "geojson";
-import type { Plan } from "./api";
+import type { GpsPoint, Plan } from "./api";
 
 export type SegmentKind = "travel" | "work" | "wait" | "load" | "dump";
 export type LonLat = [number, number];
@@ -27,10 +27,13 @@ export interface Deviation {
   id: string;
   edge_id: string;
   street: string;
+  vehicle?: string;
+  planned_street?: string;
   geometry: LonLat[];
   reason: string;
   time_s: number;
   comment?: string;
+  note?: string;
   status: "new" | "saved";
 }
 
@@ -280,4 +283,432 @@ export function selectedPosition(vehicle: Vehicle | undefined, time: number): { 
     point: { type: "Point", coordinates: position },
     label: vehicle.id,
   };
+}
+
+
+// ---------------------------------------------------------------------------
+// Human-friendly formatting and shift-level statistics.
+
+export const CLASS_LABEL: Record<string, string> = {
+  plow: "плуг",
+  loader: "погрузчик",
+  truck: "самосвал",
+};
+
+export function classLabel(value: string): string {
+  return CLASS_LABEL[value] ?? value;
+}
+
+function parseShiftStart(shiftStart?: string | null): Date | null {
+  if (!shiftStart) return null;
+  const date = new Date(shiftStart);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+export function fmtDateTime(shiftStart?: string | null): string {
+  const date = parseShiftStart(shiftStart);
+  if (!date) return shiftStart ?? "—";
+  const dd = String(date.getDate()).padStart(2, "0");
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mi = String(date.getMinutes()).padStart(2, "0");
+  return `${dd}.${mm}.${date.getFullYear()} ${hh}:${mi}`;
+}
+
+/** Clock label of `seconds` from the shift start (absolute wall clock). */
+export function fmtShiftClock(shiftStart: string | null | undefined, seconds: number): string {
+  const date = parseShiftStart(shiftStart);
+  if (!date) return fmtClock(seconds);
+  const at = new Date(date.getTime() + Math.max(0, seconds) * 1000);
+  const hh = String(at.getHours()).padStart(2, "0");
+  const mi = String(at.getMinutes()).padStart(2, "0");
+  return `${hh}:${mi}`;
+}
+
+/** Absolute day offset from the shift start (0 = same day, 1 = next day). */
+export function shiftDayOffset(shiftStart: string | null | undefined, seconds: number): number {
+  const date = parseShiftStart(shiftStart);
+  if (!date) return 0;
+  const at = new Date(date.getTime() + Math.max(0, seconds) * 1000);
+  const startMidnight = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const atMidnight = new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+  return Math.round((atMidnight - startMidnight) / 86_400_000);
+}
+
+export function fmtShiftTick(shiftStart: string | null | undefined, seconds: number): string {
+  const clock = fmtShiftClock(shiftStart, seconds);
+  const offset = shiftDayOffset(shiftStart, seconds);
+  return offset > 0 ? `${clock} +${offset}д` : clock;
+}
+
+export function fmtShiftDateTime(shiftStart: string | null | undefined, seconds: number): string {
+  const date = parseShiftStart(shiftStart);
+  if (!date) return fmtClock(seconds);
+  const at = new Date(date.getTime() + Math.max(0, seconds) * 1000);
+  const dd = String(at.getDate()).padStart(2, "0");
+  const mm = String(at.getMonth() + 1).padStart(2, "0");
+  return `${dd}.${mm}.${at.getFullYear()} ${fmtShiftClock(shiftStart, seconds)}`;
+}
+
+/** "24.11.2026 20:00 → 25.11.2026 03:21" (date repeated only across midnight). */
+export function fmtShiftWindow(shiftStart: string | null | undefined, seconds: number): string {
+  const offset = shiftDayOffset(shiftStart, seconds);
+  if (offset === 0) return fmtShiftClock(shiftStart, seconds);
+  const at = parseShiftStart(shiftStart);
+  if (!at) return fmtClock(seconds);
+  const end = new Date(at.getTime() + Math.max(0, seconds) * 1000);
+  const dd = String(end.getDate()).padStart(2, "0");
+  const mm = String(end.getMonth() + 1).padStart(2, "0");
+  return `${dd}.${mm}.${end.getFullYear()} ${fmtShiftClock(shiftStart, seconds)} (+${offset} дн.)`;
+}
+
+export function plural(count: number, forms: [string, string, string]): string {
+  const value = Math.abs(Math.trunc(count)) % 100;
+  const last = value % 10;
+  if (value > 10 && value < 20) return forms[2];
+  if (last === 1) return forms[0];
+  if (last >= 2 && last <= 4) return forms[1];
+  return forms[2];
+}
+
+
+export function fmtDuration(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.round((total % 3600) / 60);
+  if (h <= 0) return `${m} мин`;
+  return `${h} ч ${String(m).padStart(2, "0")} мин`;
+}
+
+export function polylineLengthMeters(coordinates: LonLat[]): number {
+  let total = 0;
+  for (let index = 1; index < coordinates.length; index += 1) {
+    total += segmentLength(coordinates[index - 1], coordinates[index]);
+  }
+  return total;
+}
+
+export interface PlanStats {
+  vehicles: number;
+  shiftEndS: number;
+  workS: number;
+  travelS: number;
+  waitS: number;
+  loadS: number;
+  dumpS: number;
+  loads: number;
+  dumps: number;
+  loaderLoads: number;
+  truckLoads: number;
+  workKm: number;
+  totalKm: number;
+}
+
+export function planStats(vehicles: Vehicle[]): PlanStats {
+  const stats: PlanStats = {
+    vehicles: vehicles.length,
+    shiftEndS: 0,
+    workS: 0,
+    travelS: 0,
+    waitS: 0,
+    loadS: 0,
+    dumpS: 0,
+    loads: 0,
+    dumps: 0,
+    loaderLoads: 0,
+    truckLoads: 0,
+    workKm: 0,
+    totalKm: 0,
+  };
+  for (const vehicle of vehicles) {
+    for (const segment of vehicle.timeline) {
+      const duration = Math.max(0, segment.end_s - segment.start_s);
+      const meters = polylineLengthMeters(segment.geometry);
+      stats.totalKm += meters / 1000;
+      if (segment.end_s > stats.shiftEndS) stats.shiftEndS = segment.end_s;
+      if (segment.kind === "work") {
+        stats.workS += duration;
+        stats.workKm += meters / 1000;
+      } else if (segment.kind === "travel") stats.travelS += duration;
+      else if (segment.kind === "wait") stats.waitS += duration;
+      else if (segment.kind === "load") {
+        stats.loadS += duration;
+        stats.loads += 1;
+        if (vehicle.class === "loader") stats.loaderLoads += 1;
+        else stats.truckLoads += 1;
+      } else if (segment.kind === "dump") {
+        stats.dumpS += duration;
+        stats.dumps += 1;
+      }
+    }
+  }
+  return stats;
+}
+
+export interface WorkStreetRow {
+  street: string;
+  minutes: number;
+  passes: number;
+  start_s: number;
+  end_s: number;
+}
+
+/** Streets a vehicle actually cleans, in first-visit order. */
+export function workStreets(vehicle: Vehicle): WorkStreetRow[] {
+  const rows = new Map<string, { seconds: number; passes: Set<number>; start_s: number; end_s: number }>();
+  for (const segment of vehicle.timeline) {
+    if (segment.kind !== "work") continue;
+    const street = (segment.street ?? "").trim() || "Участок без названия";
+    const row = rows.get(street) ?? {
+      seconds: 0,
+      passes: new Set<number>(),
+      start_s: segment.start_s,
+      end_s: segment.end_s,
+    };
+    row.seconds += Math.max(0, segment.end_s - segment.start_s);
+    row.start_s = Math.min(row.start_s, segment.start_s);
+    row.end_s = Math.max(row.end_s, segment.end_s);
+    const passNumber = Number(segment.pass);
+    row.passes.add(segment.pass != null && Number.isFinite(passNumber) ? passNumber + 1 : 1);
+    rows.set(street, row);
+  }
+  return [...rows.entries()].map(([street, row]) => ({
+    street,
+    minutes: row.seconds / 60,
+    passes: row.passes.size,
+    start_s: row.start_s,
+    end_s: row.end_s,
+  }));
+}
+
+/** How many passes the plan actually performs (1-based). */
+export function passesCount(vehicles: Vehicle[]): number {
+  let max = 0;
+  for (const vehicle of vehicles) {
+    for (const segment of vehicle.timeline) {
+      if (segment.kind !== "work" || segment.pass == null) continue;
+      const passNumber = Number(segment.pass);
+      if (Number.isFinite(passNumber)) max = Math.max(max, passNumber + 1);
+    }
+  }
+  return max;
+}
+
+// ---------------------------------------------------------------------------
+// GPS import and plan coverage.
+
+function toXY(point: LonLat, lat: number): [number, number] {
+  return [
+    point[0] * METERS_PER_DEGREE * Math.cos((lat * Math.PI) / 180),
+    point[1] * METERS_PER_DEGREE,
+  ];
+}
+
+function pointToPolylineMeters(point: LonLat, line: LonLat[]): number {
+  if (!line.length) return Infinity;
+  if (line.length === 1) return segmentLength(point, line[0]);
+  let best = Infinity;
+  for (let index = 1; index < line.length; index += 1) {
+    const a = line[index - 1];
+    const b = line[index];
+    const midLat = (a[1] + b[1] + point[1]) / 3;
+    const [px, py] = toXY(point, midLat);
+    const [ax, ay] = toXY(a, midLat);
+    const [bx, by] = toXY(b, midLat);
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lengthSq = dx * dx + dy * dy;
+    const t = lengthSq > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSq)) : 0;
+    best = Math.min(best, Math.hypot(px - (ax + dx * t), py - (ay + dy * t)));
+  }
+  return best;
+}
+
+function pointNearLine(point: LonLat, line: LonLat[], thresholdM: number): boolean {
+  // Cheap bbox reject first; GPS and work geometry are dense.
+  const pad = thresholdM / (METERS_PER_DEGREE * 0.6);
+  let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity;
+  for (const [lon, lat] of line) {
+    if (lon < minLon) minLon = lon;
+    if (lon > maxLon) maxLon = lon;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+  }
+  if (
+    point[0] < minLon - pad || point[0] > maxLon + pad ||
+    point[1] < minLat - pad || point[1] > maxLat + pad
+  ) {
+    return false;
+  }
+  return pointToPolylineMeters(point, line) <= thresholdM;
+}
+
+export interface CoverageStats {
+  planned: number;
+  covered: number;
+  percent: number;
+  gpsPoints: number;
+}
+
+/** Share of planned work segments with at least one GPS fix nearby. */
+export function gpsCoverage(vehicles: Vehicle[], gps: GpsPoint[], thresholdM = 45): CoverageStats {
+  const work = vehicles.flatMap((vehicle) =>
+    vehicle.timeline.filter((segment) => segment.kind === "work" && segment.geometry.length >= 2),
+  );
+  if (!work.length) return { planned: 0, covered: 0, percent: 0, gpsPoints: gps.length };
+  const covered = work.filter((segment) =>
+    gps.some((point) => pointNearLine([point.lon, point.lat], segment.geometry, thresholdM)),
+  ).length;
+  return {
+    planned: work.length,
+    covered,
+    percent: Math.round((covered / work.length) * 100),
+    gpsPoints: gps.length,
+  };
+}
+
+export interface GpsDerivation {
+  deviations: Deviation[];
+  matched: boolean;
+}
+
+/** Build deviations from a real GPS file: planned work without a nearby fix. */
+export function deriveGpsDeviations(
+  vehicles: Vehicle[],
+  gps: GpsPoint[],
+  thresholdM = 45,
+  limit = 30,
+): GpsDerivation {
+  const work = vehicles.flatMap((vehicle) =>
+    vehicle.timeline
+      .filter((segment) => segment.kind === "work" && segment.geometry.length >= 2)
+      .map((segment) => ({ vehicle, segment })),
+  );
+  if (!work.length || !gps.length) return { deviations: [], matched: false };
+  const uncovered = work.filter(
+    ({ segment }) =>
+      !gps.some((point) => pointNearLine([point.lon, point.lat], segment.geometry, thresholdM)),
+  );
+  // Nothing matched at all: the file is probably from another district or shift.
+  if (uncovered.length === work.length) return { deviations: [], matched: false };
+
+  const groups = new Map<string, { vehicle: Vehicle; segment: Segment; count: number }>();
+  for (const { vehicle, segment } of uncovered) {
+    const key = `${vehicle.id}|${segment.street ?? segment.edge_id ?? "?"}`;
+    const group = groups.get(key);
+    if (group) group.count += 1;
+    else groups.set(key, { vehicle, segment, count: 1 });
+  }
+
+  const deviations = [...groups.values()].slice(0, limit).map((group, index) => ({
+    id: `G-${String(index + 1).padStart(3, "0")}`,
+    edge_id: group.segment.edge_id ?? "—",
+    street: group.segment.street ?? "Участок без названия",
+    vehicle: group.vehicle.id,
+    planned_street: group.segment.street,
+    geometry: group.segment.geometry,
+    reason: "missing_pass",
+    time_s: group.segment.start_s,
+    note: group.count > 1 ? `Пропущено участков: ${group.count}` : undefined,
+    status: "new" as const,
+  }));
+  return { deviations, matched: true };
+}
+
+export interface ParsedGps {
+  points: GpsPoint[];
+  skipped: number;
+}
+function splitCsvLine(line: string, delimiter: string): string[] {
+  const cells: string[] = [];
+  let current = "";
+  let quoted = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (char === '"') {
+      if (quoted && line[index + 1] === '"') {
+        current += '"';
+        index += 1;
+      } else quoted = !quoted;
+    } else if (char === delimiter && !quoted) {
+      cells.push(current);
+      current = "";
+    } else current += char;
+  }
+  cells.push(current);
+  return cells.map((cell) => cell.trim());
+}
+
+/** Parse a GPS CSV/JSON file into map points; tolerant to column order. */
+export function parseGps(text: string): ParsedGps {
+  const trimmed = text.replace(/^\uFEFF/, "").trim();
+  if (!trimmed) return { points: [], skipped: 0 };
+  if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+    try {
+      const payload = JSON.parse(trimmed) as unknown;
+      const list = Array.isArray(payload)
+        ? payload
+        : (payload as { points?: unknown; gps?: unknown }).points ??
+          (payload as { points?: unknown; gps?: unknown }).gps;
+      if (!Array.isArray(list)) return { points: [], skipped: 0 };
+      const points: GpsPoint[] = [];
+      let skipped = 0;
+      for (const item of list as Array<Record<string, unknown>>) {
+        const lon = Number(item.lon ?? item.lng ?? item.longitude);
+        const lat = Number(item.lat ?? item.latitude);
+        const vehicle = String(item.vehicle ?? item.vehicle_id ?? item.tracker_id ?? "GPS");
+        const rawT = Number(item.t ?? item.time_s ?? item.time);
+        if (!Number.isFinite(lon) || !Number.isFinite(lat) || !Number.isFinite(rawT)) {
+          skipped += 1;
+          continue;
+        }
+        points.push({ vehicle, t: rawT, lon, lat });
+      }
+      return { points, skipped };
+    } catch {
+      return { points: [], skipped: 0 };
+    }
+  }
+
+  const lines = trimmed.split(/\r?\n/).filter((line) => line.trim().length > 0);
+  if (lines.length < 2) return { points: [], skipped: 0 };
+  const delimiter = [",", ";", "\t"]
+    .map((value) => ({ value, count: lines[0].split(value).length }))
+    .sort((a, b) => b.count - a.count)[0].value;
+  const header = splitCsvLine(lines[0], delimiter).map((cell) => cell.toLowerCase());
+  const find = (patterns: RegExp[]) => header.findIndex((cell) => patterns.some((re) => re.test(cell)));
+  const latIndex = find([/^lat/, /latitude/, /широт/]);
+  const lonIndex = find([/^lon/, /^lng/, /longitude/, /долгот/]);
+  const timeIndex = find([/timestamp/, /^time/, /^utc/, /дата/]);
+  const vehicleIndex = find([/tracker/, /vehicle/, /unit/, /машин/]);
+  if (latIndex < 0 || lonIndex < 0) return { points: [], skipped: lines.length - 1 };
+
+  const rows: Array<{ vehicle: string; lon: number; lat: number; ms: number | null; order: number }> = [];
+  let skipped = 0;
+  for (let index = 1; index < lines.length; index += 1) {
+    const cells = splitCsvLine(lines[index], delimiter);
+    const lon = Number(cells[lonIndex]);
+    const lat = Number(cells[latIndex]);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lon) > 180 || Math.abs(lat) > 90) {
+      skipped += 1;
+      continue;
+    }
+    const ms = timeIndex >= 0 ? Date.parse(cells[timeIndex] ?? "") : NaN;
+    rows.push({
+      vehicle: (vehicleIndex >= 0 ? cells[vehicleIndex] : "") || "GPS",
+      lon,
+      lat,
+      ms: Number.isFinite(ms) ? ms : null,
+      order: index,
+    });
+  }
+  const times = rows.map((row) => row.ms).filter((value): value is number => value != null);
+  const base = times.length ? Math.min(...times) : null;
+  let lastT = 0;
+  const points: GpsPoint[] = rows.map((row) => {
+    const t = base != null && row.ms != null ? (row.ms - base) / 1000 : (lastT += 10, lastT);
+    lastT = t;
+    return { vehicle: row.vehicle, t, lon: row.lon, lat: row.lat };
+  });
+  return { points, skipped };
 }

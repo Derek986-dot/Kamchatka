@@ -65,6 +65,8 @@ export interface GpsDeviation {
   id: string;
   edge_id: string;
   street: string;
+  vehicle?: string;
+  planned_street?: string;
   geometry: [number, number][];
   reason: string;
   time_s: number;
@@ -93,6 +95,7 @@ export interface BuildRequest {
   bbox?: LonLatBbox;
   snow_cm?: number;
   engine?: string;
+  shift_start?: string;
   ways_per_plow?: number;
 }
 
@@ -101,6 +104,7 @@ export interface BuildResult {
   bbox: LonLatBbox;
   plan: Plan;
   analytics: AnalyticsDemo;
+  engine?: string;
 }
 
 export type LonLatBbox = [number, number, number, number];
@@ -198,4 +202,43 @@ export async function buildDemoPlan(request: BuildRequest): Promise<BuildResult 
   } catch (error) {
     throw error instanceof Error ? error : new Error(String(error));
   }
+}
+
+
+export interface EnginePlanResult {
+  plan: Plan;
+  metrics: Record<string, number>;
+  engine: string;
+  input_meta?: Record<string, unknown> | null;
+}
+
+export async function buildPlanFromExcel(
+  file: File,
+  engine: string,
+  options: { time_limit_s?: number; seed?: number } = {},
+): Promise<EnginePlanResult | null> {
+  const buffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  const response = await fetch("/api/plan", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      input_xlsx_base64: btoa(binary),
+      filename: file.name,
+      engine,
+      options,
+    }),
+  });
+  const payload = (await response.json().catch(() => null)) as
+    | (EnginePlanResult & { ok?: boolean; error?: { message?: string } })
+    | null;
+  if (!response.ok) {
+    throw new Error(payload?.error?.message ?? `HTTP ${response.status}`);
+  }
+  return payload?.plan ? payload : null;
 }

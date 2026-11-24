@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useRef, useState } from "react";
 import {
   buildDemoPlan,
+  buildPlanFromExcel,
   fetchContractors,
   fetchHealth,
   type Contractor,
@@ -11,18 +12,55 @@ import {
 } from "./api";
 import {
   KIND_LABEL,
-  fmtClock,
+  classLabel,
+  deriveGpsDeviations,
+  fmtDateTime,
+  fmtDuration,
+  fmtShiftClock,
+  gpsCoverage,
+  plural,
   segmentAt,
   vehiclesFromPlan,
+  workStreets,
   type Deviation,
   type Vehicle,
 } from "./demo";
+import { downloadText, openRouteSheet, planFileName, planToCsv, planToGeoJson, protocolToCsv, routeSheetHtml } from "./export";
+import { paramsSignature, type PlannerBuildParams, type ShiftHistoryEntry } from "./params";
 import { MapView } from "./components/MapView";
+import { KpiBar } from "./components/KpiBar";
 import { Timeline } from "./components/Timeline";
-import { PlannerPanel, type PlannerBuildParams } from "./pages/PlannerPanel";
-import { AnalyticsPanel } from "./pages/AnalyticsPanel";
+import { PlannerPanel } from "./pages/PlannerPanel";
+import { AnalyticsPanel, type PlanRef } from "./pages/AnalyticsPanel";
 
 type Tab = "planner" | "analytics";
+
+const STORAGE_KEY = "snegoplan:last-shift:v1";
+const STORAGE_HISTORY = "snegoplan:shift-history:v1";
+const DEFAULT_SHIFT_START = "2026-11-24T08:00";
+
+function deviationKey(deviation: Deviation): string {
+  return `${deviation.vehicle ?? ""}|${deviation.street}`;
+}
+
+interface StoredShift {
+  version: 1;
+  savedAt: number;
+  signature: string;
+  params: PlannerBuildParams;
+  shiftStart: string;
+  contractorName: string | null;
+  planMeta: Record<string, unknown> | null;
+  vehicles: Vehicle[];
+  dump: PlanDump | null;
+  depot: PlanLoadPoint | null;
+  loadPoints: PlanLoadPoint[];
+  gps: GpsPoint[];
+  gpsSource: string | null;
+  deviations: Deviation[];
+  tab: Tab;
+  closedAt?: number | null;
+}
 
 export function App() {
   const [tab, setTab] = useState<Tab>("planner");
@@ -36,30 +74,176 @@ export function App() {
   const [contractors, setContractors] = useState<Contractor[]>([]);
   const [deviations, setDeviations] = useState<Deviation[]>([]);
   const [gps, setGps] = useState<GpsPoint[]>([]);
+  const [gpsSource, setGpsSource] = useState<string | null>(null);
   const [depot, setDepot] = useState<PlanLoadPoint | null>(null);
   const [dump, setDump] = useState<PlanDump | null>(null);
   const [loadPoints, setLoadPoints] = useState<PlanLoadPoint[]>([]);
   const [selectedDeviationId, setSelectedDeviationId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  const [shiftStart, setShiftStart] = useState(DEFAULT_SHIFT_START);
+  const [planMeta, setPlanMeta] = useState<Record<string, unknown> | null>(null);
+  const [contractorName, setContractorName] = useState<string | null>(null);
+  const [builtParams, setBuiltParams] = useState<PlannerBuildParams | null>(null);
+  const [builtSignature, setBuiltSignature] = useState<string | null>(null);
+  const [draftSig, setDraftSig] = useState<string | null>(null);
+  const [restoredBbox, setRestoredBbox] = useState<string[] | null>(null);
+  const [rebuildToken, setRebuildToken] = useState(0);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const [history, setHistory] = useState<ShiftHistoryEntry[]>([]);
+  const [closedAt, setClosedAt] = useState<number | null>(null);
+
   const vehicle = vehicles.find((item) => item.id === selectedVehicle);
   const segment = vehicle ? segmentAt(vehicle, time) : null;
   const selectedDeviation = deviations.find((item) => item.id === selectedDeviationId) ?? null;
+  const stale = Boolean(builtSignature && draftSig && builtSignature !== draftSig);
+  const deviationsFromGps = Boolean(gpsSource && !gpsSource.startsWith("демо"));
+
+  const workSegments = useMemo(
+    () =>
+      vehicles.reduce(
+        (total, item) => total + item.timeline.filter((part) => part.kind === "work").length,
+        0,
+      ),
+    [vehicles],
+  );
+
+  const coverage = useMemo(
+    () => (vehicles.length && gps.length ? gpsCoverage(vehicles, gps) : null),
+    [vehicles, gps],
+  );
+
+  const planRef: PlanRef | null = useMemo(() => {
+    if (!builtParams || !contractorName) return null;
+    const metaSnow = Number(planMeta?.snow_cm);
+    return {
+      contractor: contractorName,
+      shiftStart,
+      vehicles: vehicles.length,
+      workSegments,
+      snowCm: Number.isFinite(metaSnow) ? metaSnow : builtParams.snow,
+      engine:
+        typeof planMeta?.engine === "string" ? planMeta.engine : builtParams.engine,
+    };
+  }, [builtParams, contractorName, planMeta, shiftStart, vehicles.length, workSegments]);
+
+  const shiftEnd = useMemo(() => {
+    let end = 0;
+    vehicles.forEach((item) =>
+      item.timeline.forEach((part) => {
+        if (part.end_s > end) end = part.end_s;
+      }),
+    );
+    return end > 0 ? end : 8 * 3600;
+  }, [vehicles]);
 
   useEffect(() => {
     void fetchHealth().then(setHealth);
     void fetchContractors().then(setContractors);
   }, []);
 
-  const shiftEnd = useMemo(() => {
-    let end = 0;
-    vehicles.forEach((item) =>
-      item.timeline.forEach((segment) => {
-        if (segment.end_s > end) end = segment.end_s;
-      }),
-    );
-    return end > 0 ? end : 8 * 3600;
-  }, [vehicles]);
+  // Restore the last saved shift once per session.
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const stored = JSON.parse(raw) as StoredShift;
+      if (stored?.version !== 1 || !Array.isArray(stored.vehicles) || !stored.vehicles.length) return;
+      setVehicles(stored.vehicles);
+      setDeviations(Array.isArray(stored.deviations) ? stored.deviations : []);
+      setGps(Array.isArray(stored.gps) ? stored.gps : []);
+      setGpsSource(stored.gpsSource ?? null);
+      setDump(stored.dump ?? null);
+      setDepot(stored.depot ?? null);
+      setLoadPoints(Array.isArray(stored.loadPoints) ? stored.loadPoints : []);
+      setPlanMeta(stored.planMeta ?? null);
+      setContractorName(stored.contractorName ?? null);
+      setShiftStart(stored.shiftStart ?? DEFAULT_SHIFT_START);
+      setBuiltParams(stored.params ?? null);
+      setBuiltSignature(stored.signature ?? null);
+      setDraftSig(stored.signature ?? null);
+      setRestoredBbox(stored.params?.bbox?.map(String) ?? null);
+      setSavedAt(stored.savedAt ?? null);
+      setTab(stored.tab === "analytics" ? "analytics" : "planner");
+      setClosedAt(stored.closedAt ?? null);
+      setSelectedVehicle(stored.vehicles[0]?.id ?? null);
+      const firstDeviation = stored.deviations?.[0];
+      setSelectedDeviationId(firstDeviation?.id ?? null);
+      if (firstDeviation) {
+        setTime(firstDeviation.time_s);
+        if (firstDeviation.vehicle) setSelectedVehicle(firstDeviation.vehicle);
+      }
+      setToast("Восстановлен последний сохранённый план смены");
+    } catch {
+      // Broken storage should never block the app.
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_HISTORY);
+      if (!raw) return;
+      const list = JSON.parse(raw) as ShiftHistoryEntry[];
+      if (Array.isArray(list)) {
+        setHistory(list.filter((item) => item?.params).slice(0, 6));
+      }
+    } catch {
+      // History is optional.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!builtSignature || !builtParams) return;
+    if (contractorName?.startsWith("Excel")) return;
+    setHistory((previous) => {
+      const entry: ShiftHistoryEntry = {
+        id: builtSignature,
+        savedAt: Date.now(),
+        contractorName,
+        params: builtParams,
+      };
+      const next = [entry, ...previous.filter((item) => item.id !== builtSignature)].slice(0, 6);
+      try {
+        window.localStorage.setItem(STORAGE_HISTORY, JSON.stringify(next));
+      } catch {
+        // A full storage should not break the current shift.
+      }
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [builtSignature]);
+
+  // Persist the current shift; a refresh returns the dispatcher to work.
+  useEffect(() => {
+    if (!builtParams || !builtSignature || !vehicles.length) return;
+    const payload: StoredShift = {
+      version: 1,
+      savedAt: Date.now(),
+      signature: builtSignature,
+      params: builtParams,
+      shiftStart,
+      contractorName,
+      planMeta,
+      vehicles,
+      dump,
+      depot,
+      loadPoints,
+      gps,
+      gpsSource,
+      deviations,
+      tab,
+      closedAt,
+    };
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      setSavedAt(payload.savedAt);
+      setStorageError(null);
+    } catch {
+      setStorageError("Не удалось сохранить план в браузере: локальное хранилище переполнено.");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [builtParams, builtSignature, shiftStart, contractorName, planMeta, vehicles, dump, depot, loadPoints, gps, gpsSource, deviations, tab, closedAt]);
 
   useEffect(() => {
     if (!playing) return;
@@ -85,42 +269,153 @@ export function App() {
     setTime(0);
   };
 
-  const handleBuild = async (params: PlannerBuildParams): Promise<string> => {
+  const handleBuild = async (params: PlannerBuildParams, signature: string): Promise<string> => {    // Keep the morning GPS review alive across a recalculation.
+    const previousGps = gps;
+    const previousSource = gpsSource;
+    const keepImportedGps = Boolean(
+      previousSource && !previousSource.startsWith("демо") && previousGps.length,
+    );
+    const savedReasons = new Map<string, { reason: string; comment?: string }>();
+    for (const deviation of deviations) {
+      if (deviation.status === "saved") {
+        savedReasons.set(deviationKey(deviation), {
+          reason: deviation.reason,
+          comment: deviation.comment,
+        });
+      }
+    }
+
     // Clear the previous routes first, so the map visibly recalculates.
     setPlaying(false);
     setTime(0);
     setVehicles([]);
     setGps([]);
+    setGpsSource(null);
     setDeviations([]);
     setDump(null);
     setDepot(null);
     setLoadPoints([]);
+    setPlanMeta(null);
     setSelectedVehicle(null);
+    setSelectedDeviationId(null);
+    setSavedAt(null);
+    setClosedAt(null);
 
     const result = await buildDemoPlan({
       contractor_id: params.contractorId,
       bbox: params.bbox,
       snow_cm: params.snow,
       engine: params.engine,
+      shift_start: params.shiftStart,
     });
     if (!result) throw new Error("backend не вернул план");
 
     const loaded = vehiclesFromPlan(result.plan);
+    const gpsDerivation = keepImportedGps
+      ? deriveGpsDeviations(loaded, previousGps)
+      : null;
+    const baseDeviations: Deviation[] = keepImportedGps
+      ? gpsDerivation?.deviations ?? []
+      : (result.analytics.deviations as unknown as Deviation[]);
+    const nextDeviations = baseDeviations.map((deviation) => {
+      const saved = savedReasons.get(deviationKey(deviation));
+      return saved
+        ? { ...deviation, reason: saved.reason, comment: saved.comment, status: "saved" as const }
+        : deviation;
+    });
+
     setVehicles(loaded);
     setDump(result.plan.dump ?? null);
     setDepot(result.plan.depot ?? null);
     setLoadPoints(result.plan.load_points ?? []);
-    setGps(result.analytics.gps);
-    setDeviations(result.analytics.deviations as unknown as Deviation[]);
+    setPlanMeta(result.plan.meta ?? null);
+    setGps(keepImportedGps ? previousGps : result.analytics.gps);
+    setGpsSource(
+      keepImportedGps
+        ? previousSource
+        : result.analytics.gps.length
+          ? "демо-GPS из плана"
+          : null,
+    );
+    setDeviations(nextDeviations);
     setSelectedVehicle(loaded[0]?.id ?? null);
-    setToast(`План готов: ${result.contractor.name}`);
-    setSelectedDeviationId(result.analytics.deviations[0]?.id ?? null);
+    setSelectedDeviationId(nextDeviations[0]?.id ?? null);
+    setShiftStart(params.shiftStart);
+    setContractorName(result.contractor.name);
+    setBuiltParams(params);
+    setBuiltSignature(signature);
+    setRestoredBbox(null);
+    if (keepImportedGps) {
+      setToast(
+        gpsDerivation?.matched
+          ? "План готов: загруженный GPS и сохранённые причины остались"
+          : "План готов, но загруженный GPS не совпал с новым планом",
+      );
+    } else {
+      setToast(`План готов: ${result.contractor.name}`);
+    }
 
     const segments = result.plan.vehicles.reduce((sum, item) => sum + item.timeline.length, 0);
     const snowCm = Number(result.plan.meta?.snow_cm ?? params.snow);
-    return `Снег ${snowCm} см · ${loaded.length} машин · ${segments} сегментов · район ${result.bbox
-      .map((value) => Number(value).toFixed(3))
-      .join(", ")}`;
+    return `Снег ${snowCm} см · ${loaded.length} ${plural(loaded.length, ["машина", "машины", "машин"])} · ${segments} ${plural(segments, ["сегмент", "сегмента", "сегментов"])} · смена ${fmtDateTime(
+      params.shiftStart,
+    )} · район ${result.bbox.map((value) => Number(value).toFixed(3)).join(", ")}`;
+  };
+
+  const handleExcelImport = async (
+    file: File,
+    params: PlannerBuildParams,
+    signature: string,
+  ): Promise<string> => {
+    setPlaying(false);
+    setTime(0);
+    setVehicles([]);
+    setGps([]);
+    setGpsSource(null);
+    setDeviations([]);
+    setDump(null);
+    setDepot(null);
+    setLoadPoints([]);
+    setPlanMeta(null);
+    setSelectedVehicle(null);
+    setSelectedDeviationId(null);
+    setSavedAt(null);
+    setClosedAt(null);
+    setBuiltParams(null);
+    setBuiltSignature(null);
+    setDraftSig(null);
+    setRestoredBbox(null);
+
+    const result = await buildPlanFromExcel(file, params.engine);
+    if (!result) throw new Error("backend не вернул план из Excel");
+    const loaded = vehiclesFromPlan(result.plan);
+    const metrics = result.metrics ?? {};
+    setVehicles(loaded);
+    setPlanMeta({ ...(result.input_meta ?? {}), ...(result.plan.meta ?? {}), ...metrics, engine: result.engine });
+    setDump(result.plan.dump ?? null);
+    setDepot(result.plan.depot ?? null);
+    setLoadPoints(result.plan.load_points ?? []);
+    let effectiveShift = params.shiftStart;
+    const scale = result.input_meta?.scale_start_utc ?? result.plan.meta?.scale_start_utc;
+    if (typeof scale === "string") {
+      const local = scale.slice(0, 16);
+      if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(local)) effectiveShift = local;
+    }
+    setShiftStart(effectiveShift);
+    const effectiveParams = { ...params, shiftStart: effectiveShift };
+    const effectiveSignature = paramsSignature(effectiveParams);
+    setBuiltParams(effectiveParams);
+    setBuiltSignature(effectiveSignature);
+    setDraftSig(effectiveSignature);
+    setContractorName(`Excel · ${file.name}`);
+    setSelectedVehicle(loaded[0]?.id ?? null);
+    setToast("План из Excel готов");
+
+    const segments = result.plan.vehicles.reduce((sum, item) => sum + item.timeline.length, 0);
+    const makespan = Number(metrics.makespan_s);
+    return `Excel · ${file.name} · ${loaded.length} ${plural(loaded.length, ["машина", "машины", "машин"])} · ${segments} ${plural(segments, ["сегмент", "сегмента", "сегментов"])} · движок ${String(
+      result.engine,
+    ).toUpperCase()}${Number.isFinite(makespan) ? ` · ${fmtDuration(makespan)}` : ""}`;
   };
 
   useEffect(() => {
@@ -129,6 +424,10 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  useEffect(() => {
+    if (storageError) setToast(storageError);
+  }, [storageError]);
+
   const select = (vehicleId: string, nextTime: number) => {
     setSelectedVehicle(vehicleId);
     setTime(nextTime);
@@ -136,27 +435,168 @@ export function App() {
 
   const selectDeviation = (id: string) => {
     setSelectedDeviationId(id);
+    const deviation = deviations.find((item) => item.id === id);
+    if (deviation) {
+      setPlaying(false);
+      setTime(deviation.time_s);
+      if (deviation.vehicle) setSelectedVehicle(deviation.vehicle);
+    }
     if (tab === "planner") setTab("analytics");
   };
 
   const saveDeviation = (id: string, reason: string, comment: string) => {
+    const deviation = deviations.find((item) => item.id === id);
     setDeviations((prev) =>
       prev.map((item) =>
         item.id === id ? { ...item, reason, comment, status: "saved" as const } : item,
       ),
     );
-    setToast(`Причина по ${id} сохранена и уйдёт в калибровку.`);
+    const label = deviation
+      ? `${deviation.vehicle ? `${deviation.vehicle} · ` : ""}${deviation.street} · ${fmtShiftClock(
+          shiftStart,
+          deviation.time_s,
+        )}`
+      : id;
+    setToast(`Причина по ${label} сохранена и уйдёт в калибровку.`);
   };
 
+  const bulkSaveDeviations = (ids: string[]) => {
+    const idsSet = new Set(ids);
+    setDeviations((prev) =>
+      prev.map((item) => (idsSet.has(item.id) ? { ...item, status: "saved" as const } : item)),
+    );
+    setToast(`Сохранено новых отклонений: ${ids.length}.`);
+  };
+
+  const closeShift = () => {
+    setClosedAt(Date.now());
+    setToast("Разбор смены закрыт — протокол сформирован.");
+  };
+
+  const reopenShift = () => {
+    setClosedAt(null);
+    setToast("Разбор смены открыт заново.");
+  };
+
+  const importGps = (points: GpsPoint[], fileName: string) => {
+    setGps(points);
+    setGpsSource(fileName);
+    setClosedAt(null);
+    const derived = deriveGpsDeviations(vehicles, points);
+    setDeviations(derived.deviations);
+    setSelectedDeviationId(derived.deviations[0]?.id ?? null);
+    if (derived.deviations[0]) {
+      setTime(derived.deviations[0].time_s);
+      if (derived.deviations[0].vehicle) setSelectedVehicle(derived.deviations[0].vehicle);
+    }
+    const tail = derived.matched
+      ? ` · отклонений: ${derived.deviations.length}`
+      : " · GPS не совпал с планом";
+    setToast(`GPS: ${points.length} точек из ${fileName}${tail}`);
+  };
+
+  const exportCsv = () => {
+    if (!vehicles.length) return;
+    if (stale) {
+      setToast("План устарел — сначала пересчитайте его");
+      return;
+    }
+    downloadText(
+      planFileName(contractorName, shiftStart, "csv"),
+      planToCsv(vehicles, shiftStart, planMeta),
+      "text/csv;charset=utf-8",
+    );
+    setToast("Маршрутный лист CSV скачан");
+  };
+
+  const exportGeoJson = () => {
+    if (!vehicles.length) return;
+    if (stale) {
+      setToast("План устарел — сначала пересчитайте его");
+      return;
+    }
+    downloadText(
+      planFileName(contractorName, shiftStart, "geojson"),
+      JSON.stringify(planToGeoJson(vehicles, shiftStart), null, 2),
+      "application/geo+json",
+    );
+    setToast("Маршруты GeoJSON скачаны");
+  };
+
+  const exportProtocol = () => {
+    const saved = deviations.filter((item) => item.status === "saved");
+    if (!saved.length) {
+      setToast("Нет подтверждённых отклонений для протокола");
+      return;
+    }
+    downloadText(
+      planFileName(contractorName, shiftStart, "protocol.csv"),
+      protocolToCsv(saved, shiftStart),
+      "text/csv;charset=utf-8",
+    );
+    setToast(`Протокол разбора скачан: ${saved.length} отклонений`);
+  };
+
+  const printRouteSheet = () => {
+    if (!vehicles.length) return;
+    if (stale) {
+      setToast("План устарел — сначала пересчитайте его");
+      return;
+    }
+    const opened = openRouteSheet(
+      routeSheetHtml(vehicles, shiftStart, contractorName, planMeta, {
+        dumpName: dump?.name ?? null,
+        depotName: depot?.name ?? null,
+      }),
+    );
+    setToast(opened ? "Лист открыт в новой вкладке — проверьте и нажмите «Печать»" : "Открыт печатный маршрутный лист");
+  };
+
+  const restoreHistory = (entry: ShiftHistoryEntry) => {
+    setToast("Открываю смену из истории…");
+    void handleBuild(entry.params, paramsSignature(entry.params))
+      .then(() => {
+        setToast(
+          `Смена из истории открыта: ${entry.contractorName ?? "—"} · ${fmtDateTime(
+            entry.params.shiftStart,
+          )} · снег ${entry.params.snow} см`,
+        );
+      })
+      .catch((error) => {
+        setToast("Не удалось открыть смену: " + (error instanceof Error ? error.message : String(error)));
+      });
+  };
+
+  const deleteHistory = (id: string) => {
+    setHistory((previous) => {
+      const next = previous.filter((item) => item.id !== id);
+      try {
+        window.localStorage.setItem(STORAGE_HISTORY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors when deleting a history row.
+      }
+      return next;
+    });
+  };
+
+  const segmentStreet = segment
+    ? segment.street ??
+      (segment.kind === "work"
+        ? "участок уборки"
+        : segment.kind === "travel"
+          ? "перегон"
+          : KIND_LABEL[segment.kind])
+    : "";
   const inspectorMeta = segment
     ? [
-        segment.street ?? segment.edge_id ?? `${segment.from_node ?? "—"} → ${segment.to_node ?? "—"}`,
-        `${fmtClock(segment.start_s)}–${fmtClock(segment.end_s)}`,
-        segment.pass ? `проход ${segment.pass}` : null,
+        segmentStreet,
+        `${fmtShiftClock(shiftStart, segment.start_s)}–${fmtShiftClock(shiftStart, segment.end_s)}`,
+        segment.pass != null ? `проход ${Number(segment.pass) + 1}` : null,
       ]
         .filter(Boolean)
         .join(" · ")
     : "";
+  const inspectorStreets = vehicle ? workStreets(vehicle) : [];
 
   return (
     <div className="app">
@@ -197,7 +637,12 @@ export function App() {
                 <option value={300}>300</option>
               </select>
             </label>
-            <span className="playback-clock">{fmtClock(time)}</span>
+            <span
+              className="playback-clock"
+              title={vehicles.length ? `Смена с ${fmtDateTime(shiftStart)}` : "Смена не построена"}
+            >
+              {fmtShiftClock(shiftStart, time)}
+            </span>
           </div>
           <span className={`backend ${health ? "online" : "offline"}`} title={health ? `api ${health.api_version}` : "backend не отвечает"}>
             <i />
@@ -218,13 +663,46 @@ export function App() {
               <button type="button" title="Аналитика" className={tab === "analytics" ? "active" : ""} onClick={() => setTab("analytics")}>А</button>
             </div>
           ) : tab === "planner" ? (
-            <PlannerPanel contractors={contractors} onBuild={handleBuild} />
+            <PlannerPanel
+              contractors={contractors}
+              vehicles={vehicles}
+              shiftStart={shiftStart}
+              initialBbox={restoredBbox}
+              initialParams={builtParams}
+              builtSignature={builtSignature}
+              onShiftStartChange={setShiftStart}
+              onBuild={handleBuild}
+              onImportExcel={handleExcelImport}
+              onParamsChange={setDraftSig}
+              rebuildToken={rebuildToken}
+              onRebuild={() => setRebuildToken((value) => value + 1)}
+              stale={stale}
+              savedAt={savedAt}
+              onExportCsv={exportCsv}
+              onExportGeoJson={exportGeoJson}
+              onPrint={printRouteSheet}
+              history={history}
+              onRestoreHistory={restoreHistory}
+              onDeleteHistory={deleteHistory}
+            />
           ) : (
             <AnalyticsPanel
               deviations={deviations}
               selectedDeviation={selectedDeviation}
               onSelectDeviation={selectDeviation}
               onSave={saveDeviation}
+              onBulkSave={bulkSaveDeviations}
+              planRef={planRef}
+              coverage={coverage}
+              gpsCount={gps.length}
+              gpsSource={gpsSource}
+              deviationsFromGps={deviationsFromGps}
+              gpsMatched={coverage ? coverage.covered > 0 : null}
+              onImportGps={importGps}
+              closedAt={closedAt}
+              onCloseShift={closeShift}
+              onReopenShift={reopenShift}
+              onExportProtocol={exportProtocol}
             />
           )}
         </aside>
@@ -248,10 +726,24 @@ export function App() {
                 <div className="inspector-head">
                   <i style={{ background: vehicle.color }} />
                   <b>{vehicle.id}</b>
-                  <span>{vehicle.class}</span>
+                  <span>{classLabel(vehicle.class)}</span>
                 </div>
                 <div className="inspector-action">{KIND_LABEL[segment.kind]}</div>
                 <div className="inspector-meta">{inspectorMeta}</div>
+                {inspectorStreets.length > 0 && (
+                  <div className="inspector-route">
+                    <span className="field-title">Улицы в смене</span>
+                    {inspectorStreets.slice(0, 5).map((row) => (
+                      <div className="route-row" key={row.street}>
+                        <span>{row.street}</span>
+                        <small>{Math.round(row.minutes)} мин</small>
+                      </div>
+                    ))}
+                    {inspectorStreets.length > 5 && (
+                      <small className="hint">и ещё {inspectorStreets.length - 5} — в маршрутном листе</small>
+                    )}
+                  </div>
+                )}
               </div>
             )}
             <div className="map-legend">
@@ -264,11 +756,22 @@ export function App() {
             </div>
           </MapView>
 
+          <KpiBar
+            vehicles={vehicles}
+            meta={planMeta}
+            shiftStart={shiftStart}
+            contractorName={contractorName}
+            savedAt={savedAt}
+            stale={stale}
+            onRebuild={() => setRebuildToken((value) => value + 1)}
+          />
+
           <Timeline
             vehicles={vehicles}
             selectedVehicle={selectedVehicle}
             time={time}
             shiftEnd={shiftEnd}
+            shiftStart={shiftStart}
             mode={tab}
             onSelect={select}
           />

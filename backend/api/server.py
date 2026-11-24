@@ -17,6 +17,7 @@ JSON-ручки ``/api/*`` (см. ``docs/API.md``).
   инструкцией по сборке. Молчаливого отката на SWGI нет.
 """
 import argparse
+import base64
 import importlib.util
 import json
 import math
@@ -24,6 +25,7 @@ import mimetypes
 import os
 import shutil
 import sys
+import tempfile
 import threading
 import traceback
 import urllib.error
@@ -37,6 +39,7 @@ DATA_DIR = os.path.join(PROJECT_ROOT, "data")
 MAPS_DIR = os.path.join(DATA_DIR, "maps")
 EXAMPLES_DIR = os.path.join(DATA_DIR, "examples")
 FRONTEND_DIR = os.path.join(PROJECT_ROOT, "frontend")
+WEB_DIST_DIR = os.path.join(PROJECT_ROOT, "web", "dist")
 TILES_DIR = os.path.join(DATA_DIR, "tiles")
 TILE_URL = os.environ.get("SNEGOPLAN_TILE_URL",
                           "https://tile.openstreetmap.org/{z}/{x}/{y}.png")
@@ -318,15 +321,42 @@ def _graph_geojson(graph, bbox, max_edges, priority_max, tolerance, include_node
     }
 
 
+def _input_from_excel(raw, filename="input.xlsx"):
+    try:
+        import xlsx_io
+    except ImportError:
+        raise ApiError(422, "для Excel нужен openpyxl: pip install openpyxl") from None
+    tmpdir = tempfile.mkdtemp(prefix="snegoplan_xlsx_")
+    xlsx_path = os.path.join(tmpdir, filename or "input.xlsx")
+    json_path = os.path.join(tmpdir, "input.json")
+    try:
+        with open(xlsx_path, "wb") as handle:
+            handle.write(raw)
+        xlsx_io.import_xlsx(xlsx_path, json_path)
+        return _load_json_file(json_path)
+    except Exception as error:
+        raise ApiError(400, "не удалось прочитать Excel: %s" % error) from None
+
+
 def _plan_from_payload(payload):
     if not isinstance(payload, dict):
         raise ApiError(400, "тело запроса должно быть JSON-объектом")
     data = payload.get("input")
+    if data is None and payload.get("input_xlsx_base64"):
+        try:
+            raw = base64.b64decode(payload["input_xlsx_base64"], validate=True)
+        except (ValueError, TypeError):
+            raise ApiError(400, "input_xlsx_base64: некорректный base64") from None
+        data = _input_from_excel(raw, payload.get("filename") or "input.xlsx")
     if data is None and payload.get("input_path"):
         path = _safe_join(EXAMPLES_DIR, payload["input_path"])
         if not path or not os.path.isfile(path):
             raise ApiError(400, "input_path не найден в data/examples")
-        data = _load_json_file(path)
+        if path.lower().endswith((".xlsx", ".xlsm")):
+            with open(path, "rb") as handle:
+                data = _input_from_excel(handle.read(), os.path.basename(path))
+        else:
+            data = _load_json_file(path)
     if not isinstance(data, dict):
         raise ApiError(400, "поле input должно быть объектом input.json")
     engine = payload.get("engine") or DEFAULT_ENGINE
@@ -366,6 +396,7 @@ def _plan_from_payload(payload):
         "engine": engine,
         "hgs": hgs,
         "metrics": plan["metrics"]["total"],
+        "input_meta": data.get("meta") if isinstance(data.get("meta"), dict) else None,
         "plan": plan,
     }
 
@@ -396,6 +427,202 @@ def _contractors():
     return items if isinstance(items, list) else []
 
 
+def _nearest_node(nodes, lon, lat):
+    best = None
+    best_distance = float("inf")
+    cos_lat = math.cos(math.radians(lat))
+    for node in nodes:
+        dx = (node["lon"] - lon) * cos_lat
+        dy = node["lat"] - lat
+        distance = dx * dx + dy * dy
+        if distance < best_distance:
+            best_distance = distance
+            best = node
+    return best
+
+
+def _hgs_district_plan(graph, bbox, snow_cm, plows, loaders, trucks, shift_start):
+    """Run HGS on a real city-graph core around the selected district.
+
+    The full 80k-edge graph is far too big for the optimizer's preprocessing,
+    so HGS gets the real graph clipped to ~1.6 km around the district centre
+    with a capped set of required priority-1 streets.
+    """
+    adapter = _city_adapter()
+    west, south, east, north = bbox
+    center_lon = (west + east) / 2.0
+    center_lat = (south + north) / 2.0
+    depot_node = _nearest_node(graph["nodes"], center_lon, center_lat)
+    if depot_node is None:
+        raise ApiError(422, "не нашёл узел базы в графе")
+
+    radius = 0.015
+    sub = None
+    while radius <= 0.03:
+        W, S, E, N = (depot_node["lon"] - radius, depot_node["lat"] - radius,
+                      depot_node["lon"] + radius, depot_node["lat"] + radius)
+
+        def inside(lon, lat):
+            return W <= lon <= E and S <= lat <= N
+
+        edges = [e for e in graph["edges"]
+                 if any(inside(lon, lat) for lon, lat in e["geometry"])]
+        if len(edges) >= 400:
+            node_ids = {e["u"] for e in edges} | {e["v"] for e in edges}
+            nodes = [n for n in graph["nodes"] if str(n["id"]) in node_ids]
+            sub = {"meta": dict(graph.get("meta") or {},
+                                bbox=[W, S, E, N]),
+                   "nodes": nodes, "edges": edges}
+            break
+        radius += 0.005
+    if sub is None:
+        raise ApiError(422, "вокруг базы слишком мало дорог для HGS")
+
+    edge_name = {e["id"]: e.get("name") for e in sub["edges"]}
+    candidates = [e for e in sub["edges"]
+                  if e.get("name") and e.get("priority") == 1]
+    candidates.sort(key=lambda item: item.get("length_m", 0.0), reverse=True)
+    required = [e["id"] for e in candidates[:450]]
+    if len(required) < 50:
+        extra = [e for e in sub["edges"]
+                 if e.get("name") and e.get("priority", 9) <= 2
+                 and e["id"] not in set(required)]
+        extra.sort(key=lambda item: item.get("length_m", 0.0), reverse=True)
+        required.extend(e["id"] for e in extra[:450 - len(required)])
+
+    depot = str(depot_node["id"])
+
+    # One shared dump on the periphery of the core, not at the base.
+    adjacency = {}
+    for edge in sub["edges"]:
+        adjacency.setdefault(str(edge["u"]), set()).add(str(edge["v"]))
+        adjacency.setdefault(str(edge["v"]), set()).add(str(edge["u"]))
+    seen = {depot}
+    queue = [depot]
+    while queue:
+        current = queue.pop()
+        for neighbour in adjacency.get(current, ()):
+            if neighbour not in seen:
+                seen.add(neighbour)
+                queue.append(neighbour)
+    by_id = {str(node["id"]): node for node in sub["nodes"]}
+    reachable = [by_id[node_id] for node_id in seen if node_id in by_id]
+    center_lat = math.radians(depot_node["lat"])
+
+    def distance_from_depot(node):
+        dx = (node["lon"] - depot_node["lon"]) * math.cos(center_lat)
+        dy = node["lat"] - depot_node["lat"]
+        return dx * dx + dy * dy
+
+    candidates_dump = [node for node in reachable if str(node["id"]) != depot] or [depot_node]
+    dump_node = max(candidates_dump, key=distance_from_depot)
+    dump_id = str(dump_node["id"])
+
+    scale_start = shift_start or "2026-11-24T08:00"
+    if "T" in scale_start and "+" not in scale_start and not scale_start.endswith("Z"):
+        scale_start = scale_start + ":00+12:00"
+    elif scale_start.count(":") == 2 and "+" not in scale_start and not scale_start.endswith("Z"):
+        scale_start = scale_start + "+12:00"
+
+    def plow(index):
+        return {"id": "П-0%d" % index, "blade_width_m": 3.0, "width_m": 2.6,
+                "v_work_kmh": 15.0, "v_empty_kmh": 60.0, "snow_ref_cm": 4.0,
+                "start_node": depot, "end_node": depot,
+                "shift_start_s": 0.0, "shift_end_s": 28800.0}
+
+    def loader(index):
+        return {"id": "Погр-%d" % index, "bucket_m3": 2.0, "cycle_s": 60.0,
+                "width_m": 2.0, "v_empty_kmh": 40.0, "base_node": depot,
+                "shift_start_s": 0.0, "shift_end_s": 28800.0}
+
+    def truck(index):
+        return {"id": "С-%d" % index, "capacity_m3": 10.0, "width_m": 2.5,
+                "v_empty_kmh": 40.0, "start_node": depot,
+                "shift_start_s": 0.0, "shift_end_s": 28800.0}
+
+    scenario = {
+        "meta": {
+            "name": "HGS district core",
+            "zone": "Petropavlovsk-Kamchatsky",
+            "tz": "Asia/Kamchatka",
+            "scale_start_utc": scale_start,
+            "clearance_m": 0.5,
+            "priority_weights": {"1": 10.0, "2": 3.0, "3": 1.0},
+            "snow_cm": float(snow_cm),
+        },
+        "vehicles": {
+            "plows": [plow(i) for i in range(1, plows + 1)],
+            "loaders": [loader(i) for i in range(1, loaders + 1)],
+            "trucks": [truck(i) for i in range(1, trucks + 1)],
+        },
+        "dump": {"node": dump_id, "name": "Снегополигон (общий, за городом)", "unload_s": 300.0},
+        "load_points": [{"node": depot, "name": "База"}],
+        "traffic_lights": [],
+        "required": {"edges": required},
+    }
+    try:
+        data, diagnostics = adapter.build_shiftplan_input(sub, scenario, snow_cm=snow_cm)
+        with PLAN_LOCK:
+            plan = build_plan(
+                Problem(data),
+                engine="hgs",
+                hgs_time_limit_s=6,
+                hgs_seed=1,
+            )
+    except (KeyError, TypeError, ValueError) as error:
+        raise ApiError(422, "HGS не смог построить план: %s" % error) from None
+
+    for vehicle in plan.get("vehicles", []):
+        for segment in vehicle.get("timeline", []):
+            if not segment.get("street") and segment.get("edge_id"):
+                segment["street"] = edge_name.get(segment["edge_id"])
+    passes = [s.get("pass") for v in plan.get("vehicles", [])
+              for s in v.get("timeline", []) if s.get("kind") == "work"
+              and isinstance(s.get("pass"), (int, float))]
+    if passes and min(passes) >= 1:
+        for vehicle in plan.get("vehicles", []):
+            for segment in vehicle.get("timeline", []):
+                if isinstance(segment.get("pass"), (int, float)):
+                    segment["pass"] = segment["pass"] - 1
+    dump_lon, dump_lat = dump_node["lon"], dump_node["lat"]
+    half = 0.00055
+    polygon = [
+        [round(dump_lon - half, 7), round(dump_lat - half, 7)],
+        [round(dump_lon + half, 7), round(dump_lat - half, 7)],
+        [round(dump_lon + half, 7), round(dump_lat + half, 7)],
+        [round(dump_lon - half, 7), round(dump_lat + half, 7)],
+        [round(dump_lon - half, 7), round(dump_lat - half, 7)],
+    ]
+    plan["dump"] = {
+        "node": int(dump_id) if dump_id.isdigit() else dump_id,
+        "name": "Снегополигон (общий, за городом)",
+        "lon": round(dump_lon, 7),
+        "lat": round(dump_lat, 7),
+        "polygon": polygon,
+    }
+    plan["depot"] = {
+        "node": int(depot) if depot.isdigit() else depot,
+        "name": "База",
+        "lon": round(depot_node["lon"], 7),
+        "lat": round(depot_node["lat"], 7),
+    }
+    plan["load_points"] = [plan["depot"]]
+
+    plan.setdefault("meta", {})
+    plan["meta"]["engine"] = "hgs"
+    plan["meta"]["snow_cm"] = float(snow_cm)
+    normalized_passes = [s.get("pass") for v in plan.get("vehicles", [])
+                         for s in v.get("timeline", []) if s.get("kind") == "work"
+                         and isinstance(s.get("pass"), (int, float))]
+    if normalized_passes:
+        plan["meta"]["passes"] = int(max(normalized_passes)) + 1
+    plan["meta"]["hgs_note"] = (
+        "HGS на реальном городском графе: ядро ~%.1f км вокруг базы, %d улиц-рёбер, общий полигон на краю ядра."
+        % (radius * 111.0, len(required))
+    )
+    return plan, diagnostics
+
+
 def _build_demo_plan(payload):
     """Generate a district-scoped demo plan for the selected contractor."""
     if not isinstance(payload, dict):
@@ -405,17 +632,21 @@ def _build_demo_plan(payload):
     if contractor is None:
         raise ApiError(404, f"подрядчик не найден: {contractor_id}")
 
+    engine = payload.get("engine") or DEFAULT_ENGINE
+    if engine not in ENGINES:
+        raise ApiError(400, f"engine должен быть одним из {list(ENGINES)}")
+
     raw_bbox = payload.get("bbox") or contractor.get("district")
     try:
         bbox = [float(value) for value in raw_bbox]
     except (TypeError, ValueError):
         raise ApiError(400, "bbox: ожидается minlon,minlat,maxlon,maxlat") from None
     if len(bbox) != 4 or not (bbox[0] < bbox[2] and bbox[1] < bbox[3]):
-        raise ApiError(400, "bbox: нужен порядок minlon<maxlon, minlat<maxlat")
+        raise ApiError(400, "bbox: нужно чтобы minlon<maxlon, minlat<maxlat")
 
     graph_path = os.path.join(MAPS_DIR, "graph_city_data.js")
     if not os.path.isfile(graph_path):
-        raise ApiError(404, "граф города не найден")
+        raise ApiError(404, "файл графа не найден")
     graph = _load_graph_cached(graph_path)
 
     generator = _demo_generator()
@@ -435,6 +666,29 @@ def _build_demo_plan(payload):
     loaders = count("loaders", 2, 0, 50)
     trucks = count("trucks", 4, 1, 200)
     ways_per_plow = count("ways_per_plow", 4, 1, 20)
+
+    if engine == "hgs":
+        hgs = _hgs_info()
+        if not hgs["available"]:
+            raise ApiError(
+                422,
+                "HGS не собран. Соберите backend/hgs/core (см. backend/hgs/core/README.md) "
+                "или используйте engine=swgi.",
+                {"hgs": hgs},
+            )
+        plan, diagnostics = _hgs_district_plan(
+            graph, bbox, snow_cm, plows, loaders, trucks, payload.get("shift_start"),
+        )
+        return {
+            "ok": True,
+            "engine": "hgs",
+            "contractor": contractor,
+            "bbox": bbox,
+            "plan": plan,
+            "analytics": {"vehicles": [], "gps": [], "deviations": []},
+            "diagnostics": diagnostics,
+        }
+
     try:
         plan = generator.build_plan(
             graph,
@@ -453,6 +707,7 @@ def _build_demo_plan(payload):
 
     return {
         "ok": True,
+        "engine": "swgi",
         "contractor": contractor,
         "bbox": bbox,
         "plan": plan,
@@ -687,10 +942,16 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/"):
                 return self._api_get(path, query)
             if path in ("", "/"):
+                index = os.path.join(WEB_DIST_DIR, "index.html")
+                if os.path.isfile(index):
+                    return self._send_file(index)
                 return self._send_file(os.path.join(FRONTEND_DIR, "index.html"))
             if path.startswith("/data/"):
                 full = _safe_join(DATA_DIR, path[len("/data/"):])
                 return self._send_file(full) if full else self._send_text(404, "not found")
+            dist_file = _safe_join(WEB_DIST_DIR, path.lstrip("/"))
+            if dist_file and os.path.isfile(dist_file):
+                return self._send_file(dist_file)
             full = _safe_join(FRONTEND_DIR, path)
             if full and os.path.isdir(full):
                 full = os.path.join(full, "index.html")

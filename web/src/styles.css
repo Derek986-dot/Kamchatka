@@ -1,10 +1,10 @@
-:root {
+﻿:root {
   --header: 56px;
-  --timeline: 224px;
+  --timeline: 320px;
   --side: 336px;
   --bg: #f4f3f0;
   --text: #211f1c;
-  --muted: #82807b;
+  --muted: #6f6c66;
   --border: #e7e4de;
   --brand: #ffcc00;
   --red: #fc3f1d;
@@ -231,3 +231,166 @@ body {
   .app { min-width: 0; }
   .workspace { grid-template-columns: 280px minmax(0, 1fr); }
 }
+
+/* --- shift KPI bar, stale plan, route sheet (round 1) --- */
+.main { grid-template-rows: minmax(0, 1fr) auto var(--timeline); }
+
+.kpi-bar {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 8px 16px; background: #fff; border-top: 1px solid var(--border);
+}
+.kpi-bar.is-empty { color: var(--muted); font-size: 12px; }
+.kpi-empty { padding: 2px 0; }
+.kpi-items { display: flex; align-items: flex-end; gap: 20px; overflow-x: auto; }
+.kpi-item { display: flex; flex-direction: column; gap: 1px; min-width: 62px; flex: 0 0 auto; }
+.kpi-label {
+  font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--muted);
+}
+.kpi-item b { font-size: 15px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.kpi-item small { font-size: 10px; color: var(--muted); white-space: nowrap; }
+.kpi-plan { margin-right: auto; }
+.kpi-plan b { font-size: 13px; }
+.kpi-saved .kpi-label { color: var(--green); }
+.kpi-saved b { color: #11663f; }
+.kpi-bar.is-stale { background: #fff8e8; }
+
+.stale-note { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #7a5400; }
+.stale-note span { color: #a07a2a; }
+.stale-note button, .stale-inline button {
+  border: 1px solid #f1dfa0; border-radius: 8px; padding: 4px 9px;
+  background: var(--brand); color: #1a1a1a; font: inherit; font-size: 11px; font-weight: 700; cursor: pointer;
+}
+.stale-note button:hover, .stale-inline button:hover { filter: brightness(0.96); }
+.stale-inline {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  border: 1px solid #f1dfa0; border-radius: 10px; background: #fff4c2;
+  font-size: 12px; color: #7a5400;
+}
+.stale-inline span { flex: 1; }
+
+.tag {
+  align-self: center; padding: 2px 6px; border-radius: 6px;
+  background: #fff4c2; color: #7a5400; font-size: 10px; font-weight: 700;
+}
+.disabled-hint { display: inline-flex; }
+.disabled-hint .g-button[disabled] { cursor: not-allowed; }
+.readonly-value {
+  display: block; padding: 9px 10px; border: 1px solid var(--border);
+  border-radius: 10px; background: #f0efeb; color: #5c5952; font-size: 12px;
+}
+.bbox-cell { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: var(--muted); }
+.bbox-cell small { font-size: 10px; }
+.saved-hint { color: #11663f; }
+
+.route-sheet { gap: 4px; }
+.route-vehicle { padding: 5px 0 2px; border-top: 1px solid var(--border); }
+.route-vehicle:first-of-type { border-top: 0; }
+.route-vehicle summary { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12px; }
+.route-vehicle summary i { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; }
+.route-vehicle summary b { font-size: 12px; }
+.route-vehicle summary span { font-size: 11px; color: var(--muted); }
+.route-vehicle summary .route-total { margin-left: auto; font-variant-numeric: tabular-nums; }
+.route-row { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0 3px 14px; font-size: 11px; }
+.route-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.route-row small { color: var(--muted); white-space: nowrap; }
+
+.inspector-route { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
+.inspector-route .route-row { padding-left: 0; }
+
+.plan-ref {
+  display: flex; flex-direction: column; gap: 2px; padding: 10px;
+  border: 1px solid var(--border); border-radius: 12px; background: #fbfaf7;
+}
+.plan-ref b { font-size: 13px; }
+.plan-ref small { font-size: 11px; color: var(--muted); }
+
+.timeline-range { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* --- round 2: rolling-midnight markers and richer route sheet --- */
+.kpi-note { margin: 0; font-size: 10px; color: #a07a2a; }
+.timeline-scroll-hint { margin: 0 0 2px 132px; font-size: 10px; color: var(--muted); }
+.route-ops {
+  display: flex; flex-wrap: wrap; gap: 4px 12px;
+  margin: 4px 0 2px 14px; font-size: 10px; color: #5c5952;
+}
+.route-ops span { white-space: nowrap; }
+
+/* --- round 3: vehicle search/filter and printable sheet --- */
+.timeline-filter { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.timeline-filter input, .timeline-filter select {
+  border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px;
+  font: inherit; font-size: 11px; background: #fcfbf9; color: var(--text);
+}
+.timeline-filter input { width: 200px; }
+.timeline-filter small { font-size: 10px; color: var(--muted); }
+.timeline-empty { margin: 12px; font-size: 12px; color: var(--muted); }
+
+.timeline-row.is-pinned { background: #fffbe6; border-radius: 6px; }
+.timeline-row.is-pinned .timeline-label::after {
+  content: "· закреплена"; margin-left: 6px; font-size: 9px; color: #a07a2a; font-weight: 400;
+}
+
+/* --- round 5: deviation queue filters --- */
+.deviation-filters { display: flex; align-items: center; gap: 6px; }
+.deviation-filters select {
+  flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 8px;
+  padding: 5px 7px; font: inherit; font-size: 11px; background: #fcfbf9; color: var(--text);
+}
+.deviation-filters small { font-size: 10px; color: var(--muted); white-space: nowrap; }
+
+/* --- round 7: shift history --- */
+.history { gap: 6px; }
+.history-row { display: flex; align-items: center; gap: 6px; padding: 5px 0; border-top: 1px solid var(--border); }
+.history-row:first-of-type { border-top: 0; }
+.history-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.history-main b { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-main small { font-size: 10px; color: var(--muted); }
+.history-row > button {
+  border: 1px solid var(--border); border-radius: 8px; background: #fff;
+  padding: 4px 8px; font: inherit; font-size: 11px; cursor: pointer; color: var(--text);
+}
+.history-row > button:hover { background: #f8f7f4; }
+.history-row .history-del { padding: 4px 7px; color: var(--muted); }
+
+/* --- round 8: shift review close + protocol --- */
+.shift-status {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: #fbfaf7;
+}
+.shift-status > div { display: flex; flex-direction: column; gap: 2px; }
+.shift-status b { font-size: 12px; color: #11663f; }
+.shift-status small { font-size: 11px; color: var(--muted); }
+.shift-status.is-closed { background: #eaf7ef; border-color: #bfe3ce; }
+.protocol {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 10px; border: 1px solid #bfe3ce; border-radius: 12px; background: #f4fbf7;
+}
+.protocol-totals { margin: 0; font-size: 12px; font-weight: 700; color: #11663f; }
+.protocol-row { display: flex; flex-direction: column; gap: 1px; padding: 4px 0; border-top: 1px solid #d9eee2; }
+.protocol-row b { font-size: 12px; }
+.protocol-row small { font-size: 10px; color: var(--muted); }
+
+/* --- round 9: engine badge --- */
+.engine-badge {
+  display: inline-block; margin-left: 6px; padding: 1px 5px; border-radius: 6px;
+  background: #eef0f3; color: #4a5160; font-size: 9px; font-weight: 700; vertical-align: middle;
+}
+.engine-badge.is-hgs { background: #e8f0ff; color: #1e4c9a; }
+
+/* --- final product polish --- */
+@media (max-width: 1360px) {
+  :root { --side: 300px; --timeline: 300px; }
+  .app { min-width: 0; }
+  .kpi-items { flex-wrap: wrap; gap: 12px; }
+  .timeline-head { flex-wrap: wrap; }
+  .timeline-legend { margin-left: 0; }
+}
+.timeline-tick:last-child { transform: translateX(-100%); }
+.route-total.is-high { color: #a52217; }
+.deviation-form { position: sticky; bottom: 0; z-index: 2; background: #fff8f6; }
+.kpi-label { font-size: 10px; }
+.timeline-tick, .legend-item { font-size: 11px; }
+.bbox-cell small { font-size: 11px; }
+
+[hidden] { display: none !important; }

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Build a realistic-looking city demo: plows, loaders, trucks and one dump.
 
 The solver-backed smoke plan covers only a city block. This generator stitches
@@ -187,7 +187,7 @@ def order_way(segments):
     return coordinates, start, current
 
 
-def candidate_ways(graph):
+def candidate_ways(graph, min_length=700.0):
     ways = group_ways(graph)
     result = []
     seen_names = set()
@@ -212,7 +212,7 @@ def candidate_ways(graph):
             "end": end,
         })
     result.sort(key=lambda item: item["length"], reverse=True)
-    return [way for way in result if way["length"] >= 700.0]
+    return [way for way in result if way["length"] >= min_length]
 
 
 def reverse_way(way):
@@ -225,28 +225,40 @@ def reverse_way(way):
 
 
 def pick_chains(ways, count, per_route, coords):
+    """Assign streets to plows, preferring streets used by fewer plows.
+
+    When the district has enough candidate streets every plow gets its own
+    set; when it does not, the overlap is spread as evenly as possible.
+    """
     chains = []
-    for chain_index in range(count):
+    usage = {way["way_id"]: 0 for way in ways}
+    for _chain_index in range(count):
         used = set()
-        first = ways[chain_index % len(ways)]
+        available = [way for way in ways if way["way_id"] not in used]
+        if not available:
+            break
+        first = min(available, key=lambda way: (usage[way["way_id"]], -way["length"]))
         used.add(first["way_id"])
         chain = [first]
         current = first["end"]
         for _ in range(per_route - 1):
             best = None
-            best_distance = float("inf")
+            best_key = None
             for way in ways:
                 if way["way_id"] in used:
                     continue
                 for candidate in (way, reverse_way(way)):
                     distance = meters_between(coords[current], coords[candidate["start"]])
-                    if distance < best_distance:
-                        best, best_distance = candidate, distance
+                    key = (usage[way["way_id"]], distance)
+                    if best_key is None or key < best_key:
+                        best, best_key = candidate, key
             if not best:
                 break
             used.add(best["way_id"])
             chain.append(best)
             current = best["end"]
+        for way in chain:
+            usage[way["way_id"]] += 1
         chains.append(chain)
     return chains
 
@@ -366,6 +378,8 @@ def make_wrong_street(router, vehicle):
                 "street": street,
                 "start_s": item["start_s"],
                 "edge_id": alternate[2][0] if alternate[2] else "detour",
+                "planned_street": item.get("street"),
+                "planned_edge_id": item.get("edge_id"),
             }
     # Fallback: a parallel offset is still clearly "not the planned street".
     for index, item in enumerate(vehicle["timeline"]):
@@ -376,9 +390,11 @@ def make_wrong_street(router, vehicle):
         return {
             "segment_index": index,
             "coords": detour,
-            "street": "посторонняя улица",
+            "street": "Объездная улица",
             "start_s": item["start_s"],
             "edge_id": "detour",
+            "planned_street": item.get("street"),
+            "planned_edge_id": item.get("edge_id"),
         }
     return None
 
@@ -416,6 +432,9 @@ def build_analytics(router, vehicles):
             "id": "D-001",
             "edge_id": wrong["edge_id"],
             "street": wrong["street"],
+            "vehicle": target["id"],
+            "planned_street": wrong.get("planned_street"),
+            "planned_edge_id": wrong.get("planned_edge_id"),
             "geometry": wrong["coords"],
             "reason": "wrong_street",
             "time_s": wrong["start_s"],
@@ -469,11 +488,33 @@ def build_plan(graph, plow_count, loader_count, truck_count, ways_per_plow,
         raise SystemExit("улиц на плуг должно быть от 1 до 20")
 
     router = Router(graph)
-    ways = candidate_ways(graph)
+    need = plow_count * ways_per_plow
+    all_ways = candidate_ways(graph, min_length=0.0)
+    ways = [way for way in all_ways if way["length"] >= 700.0]
     if bbox is not None:
         ways = [way for way in ways if within_bbox(way, bbox)]
+    if len(ways) < need:
+        # A small district may have fewer long named streets than slots; add
+        # shorter streets so plows get distinct routes instead of copies.
+        known = {way["way_id"] for way in ways}
+        for way in all_ways:
+            if len(ways) >= need:
+                break
+            if way["way_id"] in known or way["length"] < 250.0:
+                continue
+            if bbox is not None and not within_bbox(way, bbox):
+                continue
+            ways.append(way)
+            known.add(way["way_id"])
+        ways.sort(key=lambda item: item["length"], reverse=True)
     if not ways:
-        raise SystemExit("в выбранном районе нет подходящих магистралей")
+        raise SystemExit("В выбранном районе нет подходящих улиц для маршрутов")
+    demo_note = None
+    if len(ways) < need:
+        demo_note = (
+            "Демо: в районе меньше подходящих улиц, чем нужно на все плуги; "
+            "часть маршрутов плугов повторяет улицы."
+        )
     ways_per_plow = max(1, min(ways_per_plow, len(ways)))
     profile = snow_profile(snow_cm)
 
@@ -599,6 +640,7 @@ def build_plan(graph, plow_count, loader_count, truck_count, ways_per_plow,
             "snow_cm": profile["snow_cm"],
             "passes": profile["passes"],
             "truck_cycles": profile["truck_cycles"],
+            "demo_note": demo_note,
             "comment": "Демо: все машины выезжают с одной базы и возвращаются на неё; "
                        "плуги идут по магистралям, погрузчики на пунктах, самосвалы "
                        "увозят весь снег на полигон за городом. Геометрия реальная, "

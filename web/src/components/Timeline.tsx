@@ -1,6 +1,9 @@
+﻿import { useState } from "react";
 import {
   KIND_LABEL,
-  fmtClock,
+  classLabel,
+  fmtShiftTick,
+  fmtShiftWindow,
   kindColor,
   type Vehicle,
 } from "../demo";
@@ -10,18 +13,38 @@ interface Props {
   selectedVehicle: string | null;
   time: number;
   shiftEnd: number;
+  shiftStart: string;
   mode: "planner" | "analytics";
   onSelect: (vehicleId: string, time: number) => void;
 }
 
-export function Timeline({ vehicles, selectedVehicle, time, shiftEnd, mode, onSelect }: Props) {
+export function Timeline({ vehicles, selectedVehicle, time, shiftEnd, shiftStart, mode, onSelect }: Props) {
   const span = Math.max(1, shiftEnd);
-  const ticks = [0, span * 0.25, span * 0.5, span * 0.75, span];
+  const step = Math.max(1800, Math.ceil(span / 5 / 1800) * 1800);
+  const ticks: number[] = [];
+  for (let tick = 0; tick < span; tick += step) ticks.push(tick);
+  ticks.push(span);
+  const [query, setQuery] = useState("");
+  const [classFilter, setClassFilter] = useState("all");
+  const normalizedQuery = query.trim().toLowerCase();
+  const filtered = vehicles.filter(
+    (vehicle) =>
+      (classFilter === "all" || vehicle.class === classFilter) &&
+      vehicle.id.toLowerCase().includes(normalizedQuery),
+  );
+  const pinned =
+    selectedVehicle && !filtered.some((vehicle) => vehicle.id === selectedVehicle)
+      ? vehicles.find((vehicle) => vehicle.id === selectedVehicle)
+      : undefined;
+  const rows = pinned ? [pinned, ...filtered] : filtered;
   return (
     <section className={`timeline ${mode === "analytics" ? "timeline-analytics" : ""}`}>
       <div className="timeline-head">
         <span className="timeline-title">Таймлайн смены</span>
-        <span className="timeline-now">{fmtClock(time)}</span>
+        <span className="timeline-now">{fmtShiftTick(shiftStart, time)}</span>
+        <span className="timeline-range">
+          {fmtShiftTick(shiftStart, 0)}–{fmtShiftWindow(shiftStart, span)} — окно смены
+        </span>
         <span className="timeline-legend">
           {(["travel", "work", "wait", "load", "dump"] as const).map((kind) => (
             <span key={kind} className="legend-item">
@@ -30,6 +53,29 @@ export function Timeline({ vehicles, selectedVehicle, time, shiftEnd, mode, onSe
             </span>
           ))}
         </span>
+      </div>
+
+      <div className="timeline-filter">
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Найти машину: П-03, С-1…"
+          aria-label="Поиск машины"
+        />
+        <select
+          value={classFilter}
+          onChange={(event) => setClassFilter(event.target.value)}
+          aria-label="Фильтр по классу техники"
+        >
+          <option value="all">Все классы</option>
+          <option value="plow">Плуги</option>
+          <option value="loader">Погрузчики</option>
+          <option value="truck">Самосвалы</option>
+        </select>
+        <small>
+          Показано {filtered.length} из {vehicles.length}
+          {pinned ? " · выбранная машина закреплена" : ""}
+        </small>
       </div>
 
       <div className="timeline-axis">
@@ -41,22 +87,25 @@ export function Timeline({ vehicles, selectedVehicle, time, shiftEnd, mode, onSe
               className="timeline-tick"
               style={{ left: `${(tick / span) * 100}%` }}
             >
-              {fmtClock(tick)}
+              {fmtShiftTick(shiftStart, tick)}
             </span>
           ))}
         </div>
       </div>
 
       <div className="timeline-rows">
-        {vehicles.map((vehicle) => {
+        {rows.map((vehicle) => {
           const active = vehicle.id === selectedVehicle;
           return (
-            <div key={vehicle.id} className={`timeline-row ${active ? "is-active" : ""}`}>
+            <div
+              key={vehicle.id}
+              className={`timeline-row ${active ? "is-active" : ""} ${vehicle.id === pinned?.id ? "is-pinned" : ""}`}
+            >
               <button
                 type="button"
                 className="timeline-label timeline-vehicle"
                 onClick={() => onSelect(vehicle.id, time)}
-                title={vehicle.class}
+                title={classLabel(vehicle.class)}
               >
                 <i style={{ background: vehicle.color }} />
                 {vehicle.id}
@@ -78,7 +127,7 @@ export function Timeline({ vehicles, selectedVehicle, time, shiftEnd, mode, onSe
                       width: `${Math.max(0.4, ((segment.end_s - segment.start_s) / span) * 100)}%`,
                       background: kindColor(segment.kind),
                     }}
-                    title={`${KIND_LABEL[segment.kind]} ${fmtClock(segment.start_s)}–${fmtClock(segment.end_s)}`}
+                    title={`${KIND_LABEL[segment.kind]}${segment.street ? ` · ${segment.street}` : ""} ${fmtShiftTick(shiftStart, segment.start_s)}–${fmtShiftTick(shiftStart, segment.end_s)}`}
                   />
                 ))}
                 <span className="timeline-cursor" style={{ left: `${(time / span) * 100}%` }} />
@@ -86,6 +135,9 @@ export function Timeline({ vehicles, selectedVehicle, time, shiftEnd, mode, onSe
             </div>
           );
         })}
+        {filtered.length === 0 && (
+          <p className="timeline-empty">Машины не найдены — очистите поиск или выберите другой класс.</p>
+        )}
       </div>
     </section>
   );
