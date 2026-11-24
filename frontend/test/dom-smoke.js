@@ -233,5 +233,35 @@ ok(stored.length === 1 && storage[stored[0]].indexOf("X-1") >= 0, "пометк�
 ok(byId["anMsg"].className.indexOf("ok") >= 0, "сохранение пометки подтверждено сообщением");
 ok(byId["notesList"].innerHTML.indexOf("X-1") >= 0, "пометка отрисована в списке");
 
+// ---- WEB-05: 50k рёбер в canvas, без DOM-узла на ребро ----
+(function () {
+  var bigSvg = new FakeEl("svg");
+  var host = new FakeEl("div");
+  host.appendChild(bigSvg);
+  bigSvg.clientWidth = 800; bigSvg.clientHeight = 600;
+  bigSvg.getBoundingClientRect = function () {
+    return { left: 0, top: 0, width: 800, height: 600 };
+  };
+  var bigMap = new SP.Map(bigSvg);
+  var N = 50000, nodes = [], edges = [];
+  for (var i = 0; i < N; i++) {
+    var r = Math.floor(i / 250), c = i % 250;
+    nodes.push({ id: i, lon: 158.6 + c * 0.0004, lat: 53.0 + r * 0.0004 });
+    if (c) edges.push({ id: "E" + i, from_node: i - 1, to_node: i, priority: 3 });
+  }
+  var t0 = Date.now();
+  bigMap.setBaseGraph(nodes, edges);
+  var elapsed = Date.now() - t0;
+  ok(bigMap.stats.total === edges.length,
+    "WEB-05: 50k рёбер в памяти (" + bigMap.stats.total + ")");
+  ok(bigMap.layBase.children.length === 0,
+    "WEB-05: ни одного DOM-узла на ребро");
+  ok(bigMap.stats.warn === true, "WEB-05: предупреждение о большом графе");
+  ok(elapsed < 3000, "WEB-05: setBaseGraph 50k рёбер за " + elapsed + " мс");
+  bigMap.drawBaseNow();
+  ok(bigMap.stats.drawn <= bigMap.stats.total,
+    "WEB-05: culling/LOD не рисует больше рёбер, чем есть");
+})();
+
 console.log(failures ? "\ndom-smoke: ПРОВАЛОВ " + failures : "\ndom-smoke: ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ");
 process.exit(failures ? 1 : 0);
