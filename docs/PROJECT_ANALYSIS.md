@@ -333,6 +333,12 @@ web.py: локальный dashboard/API (ProtocolStore)
 - Impact: `python -m analytics.simulate` работает только из `shiftplan/`; IDE/импорты путаются; упаковка невозможна без переименования.
 - Fix: переименовать верхний пакет в `shiftplan/simulator` (или `tools/`), либо сделать полноценный namespace с `__main__.py`; убрать `sys.path` hack.
 - Verify: `python -m shiftplan.simulator --help` из корня; тесты без PYTHONPATH.
+- Статус: закрыто. Устанавливается только пакет `shiftplan`
+  (`pyproject.toml`: `packages = ["shiftplan", ...]`, без `py-modules`);
+  `analytics`, `xlsx_io` и `make_input` остались обёртками в дереве исходников
+  и больше не занимают общие имена в site-packages. `xlsx_io` переехал в
+  `shiftplan.xlsx_io`, `python -m analytics.simulate` работает из
+  `backend/shiftplan`.
 
 #### F-16 — Устаревшие/битые фрагменты документации
 - Severity: P2

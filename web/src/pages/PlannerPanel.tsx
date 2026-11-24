@@ -272,6 +272,9 @@ export function PlannerPanel({
           onChange={(event) => onShiftStartChange(event.target.value)}
         />
       </label>
+      <p className="hint">
+        Смена в демо начинается с 00:00; выбор даты подключится к расчёту на этапе W2.
+      </p>
 
       <div className="row">
         <label className="field grow">
@@ -310,7 +313,11 @@ export function PlannerPanel({
       )}
 
       {message && (
-        <div className={`panel-message ${messagePhase === "done" ? "ok" : messagePhase === "error" ? "err" : ""}`}>
+        <div
+          className={`panel-message ${messagePhase === "done" ? "ok" : messagePhase === "error" ? "err" : ""}`}
+          role={messagePhase === "error" ? "alert" : "status"}
+          aria-live={messagePhase === "error" ? "assertive" : "polite"}
+        >
           {message}
         </div>
       )}

@@ -11,6 +11,10 @@ window.SP = window.SP || {};
     lastError: null
   };
 
+  // Без таймаута зависший backend (HGS, разбор 50 МБ графа) навсегда оставлял
+  // «Расчёт плана на сервере…» без выхода и без отмены.
+  var TIMEOUT_MS = 180000;
+
   function hasFetch() {
     return typeof window.fetch === "function";
   }
@@ -19,7 +23,18 @@ window.SP = window.SP || {};
     if (!hasFetch()) {
       return Promise.reject(new Error("fetch недоступен (открыто через file://)"));
     }
-    return window.fetch(path, options || {}).then(function (response) {
+    var opts = options || {};
+    var controller = null;
+    var timer = null;
+    if (typeof window.AbortController === "function") {
+      controller = new window.AbortController();
+      opts.signal = controller.signal;
+      timer = window.setTimeout(function () { controller.abort(); }, TIMEOUT_MS);
+    }
+    function done() {
+      if (timer !== null) { window.clearTimeout(timer); timer = null; }
+    }
+    return window.fetch(path, opts).then(function (response) {
       return response.text().then(function (text) {
         var data = null;
         if (text) {
@@ -33,6 +48,15 @@ window.SP = window.SP || {};
         }
         return data;
       });
+    }).then(function (data) {
+      done();
+      return data;
+    }, function (e) {
+      done();
+      if (e && e.name === "AbortError") {
+        throw new Error("backend не ответил за " + Math.round(TIMEOUT_MS / 1000) + " с");
+      }
+      throw e;
     });
   }
 

@@ -52,22 +52,28 @@ curl -s http://127.0.0.1:8080/api/health
 
 3. **Тесты frontend.**
    ```bat
-   node frontend/test/smoke.js
-   node frontend/test/api-smoke.js
-   node frontend/test/dom-static.js
-   node frontend/test/dom-smoke.js
+   cd frontend
+   node test/smoke.js
+   node test/api-smoke.js
+   node test/dom-static.js
+   node test/dom-smoke.js
+   node test/a11y-static.js
+   node test/city-map-static.js
+   node test/city-map-performance.js
    ```
-   Ожидаемо: все четыре — exit 0, «ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ».
+   Ожидаемо: все семь — exit 0, «ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ».
 
 4. **API.**
    ```bat
    python backend/api/server.py --port 8080
    curl -s http://127.0.0.1:8080/api/health
    curl -s -X POST http://127.0.0.1:8080/api/plan -H "content-type: application/json" ^
-     --data-binary "@data/examples/input.json"
+     -d "{\"input_path\":\"input.json\",\"engine\":\"swgi\"}"
    ```
    Ожидаемо: `health.status == "ok"`, `api_version` равен версии из
    `pyproject.toml`; `plan` возвращает `metrics.total.windrows > 0`.
+   Тело — обёртка `{"input": …}` или `{"input_path": …}`, а не сам `input.json`
+   (иначе `400`).
 
 5. **City → plan → snapshot.**
    ```bat

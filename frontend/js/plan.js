@@ -116,6 +116,18 @@ window.SP = window.SP || {};
     if (d.meta && d.meta.shift_s !== undefined &&
         (!Array.isArray(d.meta.shift_s) || !isFinite(d.meta.shift_s[0]) || !isFinite(d.meta.shift_s[1])))
       errs.push("meta.shift_s должен быть парой чисел");
+    if (d.metrics !== undefined) {
+      // Без этих двух объектов renderDiagnostics падал на Object.keys(undefined)
+      // и обрывал renderAll: план «импортировался» молча и ничего не рисовал.
+      if (!d.metrics || typeof d.metrics !== "object") {
+        errs.push("metrics должен быть объектом");
+      } else {
+        if (!d.metrics.total || typeof d.metrics.total !== "object")
+          errs.push("нет metrics.total");
+        if (!d.metrics.plows || typeof d.metrics.plows !== "object")
+          errs.push("нет metrics.plows");
+      }
+    }
     ["unreachable", "road_events", "windrows", "leftovers", "loads"].forEach(function (k) {
       if (d[k] !== undefined && !Array.isArray(d[k])) errs.push(k + " должен быть массивом");
     });
@@ -196,6 +208,7 @@ window.SP = window.SP || {};
     }
     S.plan = d; S.planName = name; S.demo = false; S.planDemo = false; S.demoShiftMin = 0;
     S.selectedVehicle = null; S.selectedSeg = -1;
+    syncNotes();
     renderAll();
     var m = d.metrics && d.metrics.total || {};
     showDiag("План импортирован: " + esc(name) + " — машин " + d.vehicles.length +
@@ -214,6 +227,7 @@ window.SP = window.SP || {};
     }
     S.demo = true; S.demoShiftMin = 0; S.planDemo = !!withPlan;
     S.selectedVehicle = null; S.selectedSeg = -1;
+    if (withPlan) syncNotes();
     renderAll();
     showDiag(withPlan ? "Демо-план загружен." : "Демо-вход загружен.", "ok");
   }
@@ -248,6 +262,17 @@ window.SP = window.SP || {};
       "Либо импортируйте готовый <code>plan.json</code>.", "warn");
   }
 
+  /* ---------- Пометки аналитики ---------- */
+
+  /* Ключ localStorage у пометок — (план, дата смены). После смены плана или
+     даты список надо перечитать, иначе оператор видит пометки прошлой смены
+     и сохраняет их в ключ новой. */
+  function syncNotes() {
+    if (SP.analytics && typeof SP.analytics.reloadNotes === "function") {
+      SP.analytics.reloadNotes();
+    }
+  }
+
   /* ---------- Отрисовка ---------- */
 
   function timelineMax() {
@@ -269,7 +294,7 @@ window.SP = window.SP || {};
     var m = S.plan && S.plan.metrics && S.plan.metrics.plows[v.id];
     var over = m && m.overtime_s > 0.5 ? " · <span class='bad'>переработка " + esc(SP.fmtDur(m.overtime_s)) + "</span>" : "";
     var h = "<div class='tl-row" + (S.selectedVehicle === v.id ? " active" : "") + "' data-v='" + esc(v.id) + "'>";
-    h += "<div class='tl-label' style='border-left:4px solid " + col + "'>" +
+    h += "<div class='tl-label' role='button' tabindex='0' aria-label='Машина " + esc(v.id) + "' style='border-left:4px solid " + col + "'>" +
       "<b>" + esc(v.id) + "</b><span class='muted'>" + esc(v.class) + "</span>" + over + "</div>";
     h += "<div class='tl-track'>";
     v.timeline.forEach(function (seg, i) {
@@ -300,14 +325,32 @@ window.SP = window.SP || {};
     box.innerHTML = "<div class='tl-axis'>" + axis + "</div>" +
       S.plan.vehicles.map(vehicleRow).join("");
     box.querySelectorAll(".tl-label").forEach(function (lbl) {
-      lbl.addEventListener("click", function () {
+      var pick = function () {
         selectVehicle(lbl.parentNode.getAttribute("data-v"), -1);
+      };
+      lbl.addEventListener("click", pick);
+      // Клавиатура: без этого машину можно было выбрать только мышью.
+      lbl.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
+          e.preventDefault();
+          pick();
+        }
       });
     });
     box.querySelectorAll(".seg").forEach(function (seg) {
-      seg.addEventListener("click", function (e) {
-        e.stopPropagation();
+      var pick = function (e) {
+        if (e) e.stopPropagation();
         selectVehicle(seg.getAttribute("data-v"), +seg.getAttribute("data-i"));
+      };
+      seg.addEventListener("click", pick);
+      seg.setAttribute("role", "button");
+      seg.setAttribute("tabindex", "0");
+      seg.setAttribute("aria-label", seg.getAttribute("title") || "сегмент маршрута");
+      seg.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
+          e.preventDefault();
+          pick(e);
+        }
       });
     });
   }
@@ -463,7 +506,7 @@ window.SP = window.SP || {};
     SP.ui.setState(box, null);
     var h = "";
     if (S.plan) {
-      var m = S.plan.metrics.total;
+      var m = (S.plan.metrics && S.plan.metrics.total) || {};
       h += "<div class='kpis'>" +
         kpi("Валов, м³", SP.fmtNum(m.windrow_volume_m3, 0)) +
         kpi("Вывезено, м³", SP.fmtNum(m.loaded_m3, 0)) +
@@ -483,10 +526,11 @@ window.SP = window.SP || {};
             return "<li><b>" + esc(l.windrow_id) + "</b> (" + esc(l.edge_id) + "), " +
               SP.fmtNum(l.volume_m3) + " м³ — " + esc(l.reason) + "</li>";
           }).join("") + "</ul></details>";
-      var over = Object.keys(S.plan.metrics.plows).filter(function (k) { return S.plan.metrics.plows[k].overtime_s > 0.5; });
+      var plowsMetrics = (S.plan.metrics && S.plan.metrics.plows) || {};
+      var over = Object.keys(plowsMetrics).filter(function (k) { return plowsMetrics[k].overtime_s > 0.5; });
       if (over.length)
         h += "<p class='bad'>Переработка: " + over.map(function (k) {
-          return esc(k) + " (+" + SP.fmtDur(S.plan.metrics.plows[k].overtime_s) + ")";
+          return esc(k) + " (+" + SP.fmtDur(plowsMetrics[k].overtime_s) + ")";
         }).join(", ") + "</p>";
     } else if (S.input) {
       h += "<p class='muted'>Вход загружен: " + S.input.nodes.length + " узлов, " + S.input.edges.length +
@@ -667,6 +711,7 @@ window.SP = window.SP || {};
         // дата смены единая для обеих вкладок
         var an = $("anShiftDate");
         if (an) an.value = $("plShiftDate").value;
+        syncNotes(); // ключ пометок зависит от даты
         renderAll();
       });
       ["plStart", "plEnd"].forEach(function (id) {

@@ -157,6 +157,23 @@ def _task_id(edge_id, pass_idx):
     return f"Т-{edge_id}-{pass_idx}"
 
 
+def _local_date(scale_start, tz):
+    """Дата начала шкалы в поясе смены (для shift_id).
+
+    ``scale_start.date()`` возвращает дату в том смещении, в котором значение
+    записали: один и тот же момент как ``...Z`` и как ``...+12:00`` давал разные
+    shift_id, и join с GPS-импортом (там локальная дата) ломался.
+
+    На Windows без пакета ``tzdata`` базы поясов нет — тогда честно остаёмся
+    на смещении из самой метки (pyproject тянет tzdata для Windows).
+    """
+    try:
+        from zoneinfo import ZoneInfo
+        return scale_start.astimezone(ZoneInfo(tz)).date()
+    except (ImportError, KeyError, ValueError):
+        return scale_start.date()
+
+
 def steps_from_plan(plan, graph_edges, scale_start):
     """Элементы плана из таймлайнов машин (plan['vehicles']).
 
@@ -319,7 +336,7 @@ def build_version(problem, plan, *, engine, issued_at_utc=None,
 
     return {
         "plan_version_id": version_id,
-        "shift_id": f"{zone}/{scale_start.date().isoformat()}",
+        "shift_id": f"{zone}/{_local_date(scale_start, tz).isoformat()}",
         "schema_version": SNAPSHOT_SCHEMA,
         "graph_version": graph["version"],
         "planner_version": PLANNER_VERSION,

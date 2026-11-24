@@ -268,7 +268,7 @@ def validate_problem(problem):
                 if v.get("end_node") not in node_ids:
                     errors.append(f"плуг {vid!r}: end_node отсутствует")
             elif cls == "loaders":
-                for key in ("bucket_m3", "cycle_s"):
+                for key in ("bucket_m3", "cycle_s", "v_empty_kmh"):
                     value = _num(v.get(key))
                     if value is None or value <= 0:
                         errors.append(f"погрузчик {vid!r}: {key} должен быть > 0")
@@ -277,9 +277,10 @@ def validate_problem(problem):
                 if v.get("base_node") not in node_ids:
                     errors.append(f"погрузчик {vid!r}: base_node отсутствует")
             else:
-                if _num(v.get("capacity_m3")) is None or \
-                        _num(v.get("capacity_m3")) <= 0:
-                    errors.append(f"самосвал {vid!r}: capacity_m3 должен быть > 0")
+                for key in ("capacity_m3", "v_empty_kmh"):
+                    value = _num(v.get(key))
+                    if value is None or value <= 0:
+                        errors.append(f"самосвал {vid!r}: {key} должен быть > 0")
                 if _num(v.get("width_m")) is None or _num(v.get("width_m")) <= 0:
                     errors.append(f"самосвал {vid!r}: width_m должен быть > 0")
                 if v.get("start_node") not in node_ids:

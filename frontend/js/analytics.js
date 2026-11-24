@@ -404,6 +404,13 @@ window.SP = window.SP || {};
   SP.analytics = {
     REASONS: REASONS,
     state: A, // для тестов и отладки
+    /* Перечитать пометки: ключ localStorage зависит от плана и даты смены,
+       поэтому после импорта другого плана старые пометки не должны
+       оставаться на экране (и уезжать в чужую смену при сохранении). */
+    reloadNotes: function () {
+      loadNotes();
+      if (typeof renderNotes === "function") renderNotes();
+    },
     init: function () {
       renderReasons();
       var d = new Date();

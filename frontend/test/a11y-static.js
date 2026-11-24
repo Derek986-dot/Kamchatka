@@ -79,6 +79,13 @@ ok(/tabindex="0"/.test(city.match(/<canvas id="map"[^>]*>/)[0]) &&
    /aria-label=/.test(city.match(/<canvas id="map"[^>]*>/)[0]), "canvas карты: tabindex и aria-label");
 ok(/ArrowLeft/.test(city) && /e\.key==='0'/.test(city), "карта города: сдвиг/масштаб с клавиатуры");
 
+/* строки таймлайна и сегменты рисуются из JS: проверяем, что они клавиатурные */
+const planJs = fs.readFileSync(path.join(root, "js/plan.js"), "utf8");
+ok(/class='tl-label' role='button' tabindex='0'/.test(planJs), "строка таймлайна: role=button + tabindex");
+ok(/seg\.setAttribute\("role", "button"\)/.test(planJs) && /seg\.setAttribute\("tabindex", "0"\)/.test(planJs),
+  "сегмент маршрута: role=button + tabindex");
+ok(/addEventListener\("keydown"/.test(planJs), "строка/сегмент таймлайна: выбор с клавиатуры");
+
 /* ---------- подписи полей и кнопок ---------- */
 function checkLabels(html, file) {
   const labelFor = new Set([...html.matchAll(/<label\b[^>]*\bfor="([^"]+)"/g)].map(m => m[1]));

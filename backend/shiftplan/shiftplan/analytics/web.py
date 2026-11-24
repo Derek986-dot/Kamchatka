@@ -1103,6 +1103,7 @@ class AnalyticsHandler(BaseHTTPRequestHandler):
     input_path = DEFAULT_INPUT
     input_roots = [REPO_ROOT]
     server_version = "ShiftplanAnalytics/1.0"
+    MAX_BODY = 1024 * 1024  # 1 MiB: дашборду хватает с запасом
 
     # -- инфраструктура ---------------------------------------------------
     def log_message(self, fmt, *args):  # тихий локальный пилот
@@ -1128,10 +1129,32 @@ class AnalyticsHandler(BaseHTTPRequestHandler):
                 "style-src 'unsafe-inline'; connect-src 'self'; "
                 "img-src 'self' data:")
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (ConnectionError, TimeoutError):
+            # Клиент закрыл вкладку посреди ответа: отвечать некому.
+            return
 
     def _body(self):
-        length = int(self.headers.get("Content-Length") or 0)
+        """Тело запроса как JSON-объект.
+
+        Читается ДО захвата ``self.lock`` (см. do_POST): раньше медленный
+        клиент с большим ``Content-Length`` держал общий RLock и вешал весь
+        дашборд. Заодно ограничен размер и запрещены тела без Content-Length
+        (chunked раньше молча превращался в ``{}`` и действие выполнялось).
+        """
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            raise ValueError(
+                "нужен Content-Length (chunked-тела не поддерживаются)")
+        try:
+            length = int(raw_length)
+        except (TypeError, ValueError):
+            raise ValueError("неверный Content-Length") from None
+        if length < 0:
+            raise ValueError("неверный Content-Length")
+        if length > self.MAX_BODY:
+            raise ValueError(f"тело больше {self.MAX_BODY // 1024} KiB")
         raw = self.rfile.read(length) if length else b""
         if not raw.strip():
             return {}
@@ -1139,6 +1162,15 @@ class AnalyticsHandler(BaseHTTPRequestHandler):
         if not isinstance(data, dict):
             raise ValueError("тело запроса должно быть JSON-объектом")
         return data
+
+    def _check_write_origin(self):
+        """Отклонить запись с чужого Origin (кросс-доменная форма без preflight)."""
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return
+        host = (urlparse(origin).hostname or "").lower()
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            raise PermissionError("запись с чужого Origin запрещена")
 
     def _query(self):
         return parse_qs(urlparse(self.path).query)
@@ -1167,13 +1199,19 @@ class AnalyticsHandler(BaseHTTPRequestHandler):
             self._send(404, {"error": str(exc)})
         except ValueError as exc:
             self._send(400, {"error": str(exc)})
+        except (ConnectionError, TimeoutError):
+            return
         except Exception as exc:  # noqa: BLE001 - отдаём текст, не роняем сервер
             self._send(500, {"error": f"{type(exc).__name__}: {exc}"})
 
     def do_POST(self):
         try:
+            self._check_write_origin()
+            payload = self._body()  # до лока: медленное тело не держит дашборд
             with self.lock:
-                self._post()
+                self._post(payload)
+        except PermissionError as exc:
+            self._send(403, {"error": str(exc)})
         except ConflictError as exc:
             self._send(409, {"error": str(exc)})
         except workflow.WorkflowError as exc:
@@ -1182,13 +1220,19 @@ class AnalyticsHandler(BaseHTTPRequestHandler):
             self._send(404, {"error": str(exc)})
         except ValueError as exc:
             self._send(400, {"error": str(exc)})
+        except (ConnectionError, TimeoutError):
+            return
         except Exception as exc:  # noqa: BLE001
             self._send(500, {"error": f"{type(exc).__name__}: {exc}"})
 
     def do_PATCH(self):
         try:
+            self._check_write_origin()
+            payload = self._body()  # до лока
             with self.lock:
-                self._patch()
+                self._patch(payload)
+        except PermissionError as exc:
+            self._send(403, {"error": str(exc)})
         except ConflictError as exc:
             self._send(409, {"error": str(exc)})
         except workflow.WorkflowError as exc:
@@ -1197,11 +1241,24 @@ class AnalyticsHandler(BaseHTTPRequestHandler):
             self._send(404, {"error": str(exc)})
         except ValueError as exc:
             self._send(400, {"error": str(exc)})
+        except (ConnectionError, TimeoutError):
+            return
         except Exception as exc:  # noqa: BLE001
             self._send(500, {"error": f"{type(exc).__name__}: {exc}"})
 
     def do_PUT(self):
-        return self.do_PATCH()
+        # Раньше PUT был алиасом PATCH: состояние менялось методом, для
+        # которого это не объявлено.
+        self._send(405, {"error": "метод не поддерживается",
+                         "allow": "GET, POST, PATCH"})
+
+    def do_DELETE(self):
+        self._send(405, {"error": "метод не поддерживается",
+                         "allow": "GET, POST, PATCH"})
+
+    def do_HEAD(self):
+        self._send(405, {"error": "метод не поддерживается",
+                         "allow": "GET, POST, PATCH"})
 
     # -- GET ---------------------------------------------------------------
     def _get(self):
@@ -1317,9 +1374,10 @@ class AnalyticsHandler(BaseHTTPRequestHandler):
         return self._send(404, {"error": "not found"})
 
     # -- POST --------------------------------------------------------------
-    def _post(self):
+    def _post(self, payload=None):
         path = unquote(urlparse(self.path).path)
-        payload = self._body()
+        if payload is None:
+            payload = self._body()
 
         if path.startswith("/api/shifts/"):
             rest = path[len("/api/shifts/"):]
@@ -1427,9 +1485,10 @@ class AnalyticsHandler(BaseHTTPRequestHandler):
         return self._send(404, {"error": "not found"})
 
     # -- PATCH -------------------------------------------------------------
-    def _patch(self):
+    def _patch(self, payload=None):
         path = unquote(urlparse(self.path).path)
-        payload = self._body()
+        if payload is None:
+            payload = self._body()
         if path.startswith("/api/shifts/") and path.endswith("/review"):
             shift = path[len("/api/shifts/"):-len("/review")].rstrip("/")
             return self._send(200, _review_event(self.store, shift, payload))
@@ -1484,6 +1543,8 @@ def serve(db="analytics.sqlite", host="127.0.0.1", port=8080, *,
 
 
 if __name__ == "__main__":
+    from shiftplan.console import configure_stdio
+    configure_stdio()
     parser = argparse.ArgumentParser(description="local shift analytics dashboard")
     parser.add_argument("--db", default="analytics.sqlite",
                         help="SQLite analytics/protocol database")

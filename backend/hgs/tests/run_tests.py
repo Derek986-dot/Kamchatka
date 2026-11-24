@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Test & benchmark harness for the hgs solver CLI.  Usage: python3 run_tests.py [--hgs PATH] [--quick]"""
-import argparse, copy, os, sys, time, platform
+import argparse, copy, os, subprocess, sys, time, platform
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gen, baselines, exact
-from common import Prob, run_solver, default_solver_path, load_json, dump_json
+from common import Prob, run_solver, default_solver_path, load_json, dump_json, solver_cmd
 from validate import validate
 
 DATA = os.path.join(HERE, "data")
@@ -231,11 +231,67 @@ def test_infeasible(hgs):
         verdict(ok), why))
 
 
+def test_robustness(hgs):
+    """Bad inputs must give a clear error, never a crash (0xC0000005 / heap)."""
+    P("## (g) Malformed instances: clean errors instead of crashes\n")
+    base = get_inst("small", 1, mode="plow")
+    cls = sorted(base["classes"])[0]
+    n = base["n_nodes"]
+    rows = []
+
+    def check(name, inst, expect_ok, needle):
+        _out, _wall, err = run_solver(hgs, inst, timeout=120)
+        if expect_ok:
+            ok = err is None
+            why = "" if ok else (err or "")
+        else:
+            ok = err is not None and needle in err
+            why = "" if ok else ("expected %r, got %r" % (needle, err))
+        if not ok:
+            fails.append("robustness %s: %s" % (name, why))
+        rows.append([name, verdict(ok), why[:70]])
+        return ok
+
+    flat = copy.deepcopy(base)
+    flat["classes"][cls]["matrix"] = [0.0] * n
+    check("flat numeric matrix", flat, False, "invalid input")
+
+    strings = copy.deepcopy(base)
+    strings["classes"][cls]["matrix"] = [["a"] * n for _ in range(n)]
+    check("string matrix", strings, False, "invalid input")
+
+    negative = copy.deepcopy(base)
+    negative["params"] = dict(negative.get("params", {}), nb_close=-1,
+                              nb_elite=-5, time_limit_s=2)
+    check("negative nb_close/nb_elite", negative, True, "")
+
+    huge = copy.deepcopy(base)
+    huge["params"] = dict(huge.get("params", {}), pop_min=2147483647,
+                          time_limit_s=2)
+    # pop_min клампится сверху: 2*popMin в int переполнялся (UB) и солвер
+    # отдавал "ok" без решения.
+    check("pop_min overflow (clamped)", huge, True, "")
+
+    tiny_budget = copy.deepcopy(base)
+    tiny_budget["params"] = dict(tiny_budget.get("params", {}),
+                                 time_limit_s=1e-9)
+    check("time_limit_s below start", tiny_budget, False,
+          "no feasible solution")
+
+    for flag in ("--help", "--version"):
+        r = subprocess.run(solver_cmd(hgs) + [flag], capture_output=True)
+        ok = r.returncode == 0 and r.stdout.strip()
+        if not ok:
+            fails.append("robustness %s: exit %d" % (flag, r.returncode))
+        rows.append([flag, verdict(ok), "exit %d" % r.returncode])
+    table(["case", "result", "detail"], rows)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--hgs", default=default_solver_path(), help="solver binary (default core/build/hgs[.exe]); .py scripts allowed")
     ap.add_argument("--quick", action="store_true", help="smaller/faster run (skips 500/1000 validity, shorter scaling)")
-    ap.add_argument("--only", default="abcdef", help="subset of tests to run, e.g. 'ad'")
+    ap.add_argument("--only", default="abcdefg", help="subset of tests to run, e.g. 'ad'")
     ap.add_argument("--tiny-count", type=int, default=30)
     ap.add_argument("--report", default=os.path.join(HERE, "report.md"))
     a = ap.parse_args()
@@ -252,6 +308,7 @@ def main():
     if "d" in only: test_determinism(a.hgs)
     if "e" in only: test_scaling(a.hgs, a.quick)
     if "f" in only: test_infeasible(a.hgs)
+    if "g" in only: test_robustness(a.hgs)
     P("## Summary\n")
     if warns:
         P("Warnings:")

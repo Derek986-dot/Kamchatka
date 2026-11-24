@@ -35,9 +35,15 @@ HGS — внешний бинарник.
 | `python -m shiftplan.simulator --map IN --out DIR` | `backend/shiftplan` | `input.json` | synthetic days |
 | `python -m shiftplan.simulator.demo --map IN --out DIR` | `backend/shiftplan` | `input.json` | `demo_report.json` |
 | `python -m analytics.simulate` / `analytics.demo` | `backend/shiftplan` | то же | старые имена-обёртки |
+
+Установка (`pip install -e backend/shiftplan`) ставит только пакет `shiftplan`.
+Обёртки `analytics`, `xlsx_io` и `make_input` остаются в дереве исходников
+(`backend/shiftplan`) для совместимости, но в site-packages не попадают — иначе
+они занимали бы общие имена и конфликтовали с чужими пакетами.
 | `python -m shiftplan.analytics.cli import ...` | `backend/shiftplan` | GPS CSV | SQLite/report |
 | `python -m shiftplan.analytics.web --db ...` | `backend/shiftplan` | SQLite | HTTP dashboard |
 | `python xlsx_io.py export/import` | `backend/shiftplan` | JSON/XLSX | XLSX/JSON |
+| `python -m shiftplan.xlsx_io export/import` | любая | JSON/XLSX | XLSX/JSON |
 | `python -m shiftplan.cli --snapshot PATH` | `backend/shiftplan` | `input.json` | plan + snapshot |
 
 ## 2. Конвейер: вход -> выход

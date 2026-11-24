@@ -66,6 +66,8 @@ import math
 import os
 import re
 
+from .console import configure_stdio
+
 _GRAPH_WRAPPER_PREFIX = "window.GRAPH_DATA="
 _SIGNAL_WRAPPERS = ("window.OSM_SIGNALS_DATA", "window.KSODD_SIGNALS")
 
@@ -277,6 +279,12 @@ def _check_nodes(refs, known, problems, where):
 # ------------------------------------------------------------------ ширины
 def direction_width(edge):
     """(ширина проезда дуги, метода): 'oneway' | 'share' | 'shared'."""
+    if edge.get("width_m") is None:
+        # validate_city_graph пропускает рёбра без width_m; здесь нужен
+        # понятный CityMapError, а не KeyError из середины сборки.
+        raise CityMapError(
+            f"ребро {edge.get('id')!r}: нет width_m (ширина проезда обязательна "
+            f"для расчёта проходов)")
     width = float(edge["width_m"])
     if _is_oneway(edge.get("oneway")):
         return width, "oneway"
@@ -661,6 +669,7 @@ def _parse_bbox(text):
 
 
 def main(argv=None):
+    configure_stdio()
     ap = argparse.ArgumentParser(
         description="Городская карта (road_graph_project, JSON или "
                     "window.GRAPH_DATA=.js) + сценарий смены -> входной JSON "

@@ -55,6 +55,7 @@ import random
 import sys
 from datetime import date, datetime, timedelta, timezone
 
+from shiftplan.console import configure_stdio  # noqa: E402
 from shiftplan.model import Problem  # noqa: E402
 from shiftplan.plan import build_plan  # noqa: E402
 from shiftplan.snapshot import build_version, validate_store  # noqa: E402
@@ -517,6 +518,19 @@ def _cum_lengths(coords):
     return cum
 
 
+M_PER_DEG_LAT = 111_320.0
+
+
+def segment_meters(a, b):
+    """Длина отрезка (lon, lat) в метрах: долгота сжимается на cos(широты).
+
+    Без cos(lat) движение вдоль параллели на широте 53° завышалось в 1.66 раза,
+    а вместе с ним и скорость в gps.csv.
+    """
+    cos_lat = math.cos(math.radians((a[1] + b[1]) / 2.0)) or 1e-9
+    return math.hypot((b[0] - a[0]) * cos_lat, b[1] - a[1]) * M_PER_DEG_LAT
+
+
 def interp_position(coords, frac):
     cum = _cum_lengths(coords)
     total = cum[-1]
@@ -545,7 +559,6 @@ def generate_gps(problem, legs_by_vehicle, scale_start_utc, exec_rng, *,
                  gaps, noise_sigma_m, equipment_signal, tracker_of):
     """Точки по фактическим таймлайнам. Формат CSV — GPS_CSV.md (№2)."""
     rows = []
-    m_per_deg_lat = 111320.0
     seq = 0
     for vid in sorted(legs_by_vehicle):
         tracker = tracker_of[vid]
@@ -571,9 +584,6 @@ def generate_gps(problem, legs_by_vehicle, scale_start_utc, exec_rng, *,
                 step = (exec_rng.uniform(3.0, 5.0)
                         if leg["kind"] == "work" else exec_rng.uniform(5.0, 15.0))
                 n = max(1, int(round(dur / step)))
-                cum = _cum_lengths(coords)
-                total_len = cum[-1]
-                length_m = total_len * m_per_deg_lat  # приближение
                 prev_pos = None
                 for i in range(n + 1):
                     t = start + dur * i / n
@@ -583,9 +593,7 @@ def generate_gps(problem, legs_by_vehicle, scale_start_utc, exec_rng, *,
                     heading = ""
                     if prev_pos is not None:
                         dt = dur / n
-                        seg_m = math.hypot(pos[0] - prev_pos[0],
-                                           pos[1] - prev_pos[1]) \
-                            * m_per_deg_lat
+                        seg_m = segment_meters(prev_pos, pos)
                         seg_speed = round(seg_m / dt * 3.6, 1)
                         heading = _heading(prev_pos, pos)
                     elif i < n:
@@ -737,10 +745,13 @@ def run_day(base, day_date, scenario_seed, preset_events, *, hgs_binary,
         variation = {}
     else:
         data, variation = vary_day(base, day_seed, target_edge_ids)
-        _write_json(input_path, data)
 
     data["meta"]["scale_start_utc"] = \
         f"{day_date.isoformat()}T00:00:00+12:00"
+    if not replay:
+        # Пишем input.json уже с датой дня: иначе в файле оставалась дата
+        # базовой карты и повторный прогон CLI давал чужую шкалу.
+        _write_json(input_path, data)
     problem = Problem(data)
     zone = problem.meta.get("zone") or problem.meta.get("name") \
         or "unknown-zone"
@@ -772,6 +783,10 @@ def run_day(base, day_date, scenario_seed, preset_events, *, hgs_binary,
     gaps = []
     equipment_signal = False
     reassignment = None
+    # Трекеры нужны уже при планировании событий: gps_gap без tracker_id
+    # не вырезал ни одной точки, и датасет не содержал заявленного разрыва.
+    tracker_of = {vid: f"TRK-{i + 1:02d}"
+                  for i, vid in enumerate(sorted(vehicle_meta))}
 
     biased = apply_bias(problem, legs_by_vehicle, vehicle_meta)
 
@@ -805,7 +820,8 @@ def run_day(base, day_date, scenario_seed, preset_events, *, hgs_binary,
                                             exec_rng, input_path)
                 reassignment = ev
         elif ev_type == "gps_gap":
-            ev = _plan_gap(legs_by_vehicle, exec_rng, gaps, scale_start)
+            ev = _plan_gap(legs_by_vehicle, exec_rng, gaps, scale_start,
+                           tracker_of)
         else:  # pragma: no cover
             raise SimulateError(f"неизвестный тип события: {ev_type}")
         if ev is not None:
@@ -814,8 +830,6 @@ def run_day(base, day_date, scenario_seed, preset_events, *, hgs_binary,
     loading_info = retime_loading(problem, plan, legs_by_vehicle)
 
     # ---------------- GPS ----------------
-    tracker_of = {vid: f"TRK-{i + 1:02d}"
-                  for i, vid in enumerate(sorted(vehicle_meta))}
     _write_trackers(os.path.join(out_dir, "trackers.csv"), tracker_of,
                     scale_start)
     rows = generate_gps(problem, legs_by_vehicle, scale_start, exec_rng,
@@ -911,7 +925,7 @@ def run_day(base, day_date, scenario_seed, preset_events, *, hgs_binary,
     }
 
 
-def _plan_gap(legs_by_vehicle, exec_rng, gaps, scale_start):
+def _plan_gap(legs_by_vehicle, exec_rng, gaps, scale_start, tracker_of):
     """Разрыв GPS: потеря точек на 4–10 минут внутри движущегося шага."""
     cands = [(vid, leg) for vid, legs in legs_by_vehicle.items()
              for leg in legs
@@ -921,9 +935,10 @@ def _plan_gap(legs_by_vehicle, exec_rng, gaps, scale_start):
         return None
     vid, leg = exec_rng.choice(cands)
     dur = leg["end_s"] - leg["start_s"]
-    gap_len = exec_rng.uniform(240.0, 600.0)
-    g_from = leg["start_s"] + exec_rng.uniform(60.0, dur - gap_len - 60.0)
-    tracker_gap = {"tracker_id": None, "from_rel": g_from,
+    gap_len = min(exec_rng.uniform(240.0, 600.0), max(1.0, dur - 120.0))
+    latest = max(60.0, dur - gap_len - 60.0)
+    g_from = leg["start_s"] + exec_rng.uniform(60.0, latest)
+    tracker_gap = {"tracker_id": tracker_of.get(vid), "from_rel": g_from,
                    "to_rel": g_from + gap_len}
     gaps.append(tracker_gap)
     gap_record = dict(tracker_gap)
@@ -1083,6 +1098,7 @@ def route_diversity(day_results, out_root):
 
 # ------------------------------------------------------------------ CLI
 def main(argv=None):
+    configure_stdio()
     ap = argparse.ArgumentParser(
         prog="shiftplan.simulator",
         description="Генератор ежедневных синтетических смен (аналитика)")

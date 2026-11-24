@@ -8,6 +8,7 @@
 | `WEB_DESIGN.md` | дизайн SPA: стек, экраны, контракты, API, этапы W1…W5 |
 | `RELEASE.md` | версия, чеклист релиза, заметки к `v0.1.0` |
 | `PROJECT_ANALYSIS.md` | исторический аудит, дефекты F-01…F-23, backlog T-01…T-20 |
+| `AUDIT_2026-11-24.md` | аудит 2026-11-24: что исправлено (56 пунктов с тестами), порядок мержа, ручная приёмка |
 | `product/` | командный бэклог по предметам Карта/Алгоритм/Сайт, roadmap, метки, CSV для GitLab |
 | `legacy/` | старые README/START_HERE/CONTRACT/CITY_MAP/ANALYTICS/WORKLOG |
 

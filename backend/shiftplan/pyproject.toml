@@ -7,16 +7,19 @@ name = "kamchatka-shiftplan"
 version = "0.1.0"
 description = "Снегоплан: планирование смен, аналитика GPS и калибровка"
 requires-python = ">=3.10"
-dependencies = []
+# Windows не содержит базы часовых поясов: без tzdata zoneinfo не знает
+# Asia/Kamchatka, и shift_id снимка считался бы по UTC-дате (F-11).
+dependencies = ["tzdata; sys_platform == 'win32'"]
 
 [project.optional-dependencies]
 excel = ["openpyxl>=3.1,<4"]
 test = ["pytest>=8,<10", "openpyxl>=3.1,<4"]
 
 [tool.setuptools]
-packages = ["shiftplan", "shiftplan.analytics", "shiftplan.simulator",
-  "analytics"]
-py-modules = ["xlsx_io", "make_input"]
+# Только пакет shiftplan: top-level имена `analytics`, `xlsx_io` и `make_input`
+# больше не устанавливаются в site-packages (это общие имена, они конфликтовали
+# с чужими пакетами). Обёртки совместимости остаются в дереве исходников.
+packages = ["shiftplan", "shiftplan.analytics", "shiftplan.simulator"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -112,10 +112,27 @@ export function Timeline({ vehicles, selectedVehicle, time, shiftEnd, shiftStart
               </button>
               <div
                 className="timeline-track"
+                role="button"
+                tabIndex={0}
+                aria-label={`Таймлайн ${vehicle.id}: стрелки — выбрать время`}
                 onClick={(event) => {
                   const rect = event.currentTarget.getBoundingClientRect();
                   const share = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
                   onSelect(vehicle.id, share * span);
+                }}
+                onKeyDown={(event) => {
+                  // Трек был доступен только мышью: клавиатурой машину не выбрать.
+                  const step = span / 20;
+                  if (event.key === "ArrowRight") {
+                    event.preventDefault();
+                    onSelect(vehicle.id, Math.min(span, time + step));
+                  } else if (event.key === "ArrowLeft") {
+                    event.preventDefault();
+                    onSelect(vehicle.id, Math.max(0, time - step));
+                  } else if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    onSelect(vehicle.id, time);
+                  }
                 }}
               >
                 {vehicle.timeline.map((segment, index) => (

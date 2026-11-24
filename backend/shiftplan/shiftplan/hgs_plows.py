@@ -392,7 +392,10 @@ def decode_routes(problem, routers, out, hgs_tasks, svc_by_tid):
         for visit in route["visits"]:
             tid = visit["task"]
             if tid not in expected:
-                raise HgsValidationError(f"неизвестная/повторная задача {tid}")
+                raise HgsValidationError(f"неизвестная задача {tid}")
+            if tid in seen:
+                raise HgsValidationError(
+                    f"задача {tid} обслужена дважды (плуг {pid})")
             seen.add(tid)
             task = hgs_tasks[tid]
             edge = task.edge
@@ -444,9 +447,10 @@ def decode_routes(problem, routers, out, hgs_tasks, svc_by_tid):
     if not unassigned <= expected:
         raise HgsValidationError(
             f"HGS вернул unassigned вне ожидаемых задач: {unassigned - expected}")
-    dup = seen - (expected - unassigned)
-    if dup:
-        raise HgsValidationError(f"задачи обслужены дважды или лишние: {dup}")
+    both = seen & unassigned
+    if both:
+        raise HgsValidationError(
+            f"задачи одновременно обслужены и в unassigned: {sorted(both)}")
     missing = expected - unassigned - seen
     if missing:
         raise HgsValidationError(

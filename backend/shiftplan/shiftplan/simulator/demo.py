@@ -12,6 +12,7 @@ import os
 import sqlite3
 from datetime import datetime, timezone
 
+from shiftplan.console import configure_stdio
 from shiftplan.simulator import simulate
 from shiftplan.analytics.gps import import_gps, list_points, open_db
 from shiftplan.analytics.match import match_track, _dist_bearing
@@ -359,6 +360,7 @@ def run_demo(map_path, out_dir, *, start="2026-11-23", days=3, seed=7,
 
 
 def main(argv=None):
+    configure_stdio()
     ap = argparse.ArgumentParser(description="Сквозное демо аналитики смены")
     ap.add_argument("--map", required=True)
     ap.add_argument("--out", required=True)

@@ -22,8 +22,16 @@ python backend/api/server.py --port 8080 --engine swgi
 
 ```bat
 npm run build
-:: dist/ — отдаётся backend'ом на / (интеграция в WEB-17)
+:: dist/ — статика SPA; backend её пока НЕ отдаёт (отдаёт frontend/)
 ```
+
+Прод-раздача `web/dist` вместе с API — отдельная задача (`WEB-17`): сегодня
+`backend/api/server.py` раздаёт `frontend/`, а SPA живёт на vite-dev с прокси
+`/api` → `127.0.0.1:8080`. Для прод-показа нужен любой статический сервер с
+проксированием `/api` и `/data` на backend.
+
+Dev-сервер слушает `127.0.0.1:5173` (`strictPort`, порт занят — vite падает, а
+не уезжает на 5174).
 
 ## Что уже есть
 

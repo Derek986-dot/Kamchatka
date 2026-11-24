@@ -77,7 +77,8 @@
 Рабочий remote — GitHub: `Derek986-dot/Kamchatka` (private). Уже созданы
 8 milestones `M0…M7`, таксономия меток, Project-доска «Kamchatka — Kanban» с
 колонками `Backlog/Ready/In Progress/Review/Done` и issues `MAP/ALG/WEB`.
-Ветка с актуальной работой — `algorithm`; `main` пока на initial-коммите.
+Ветка с актуальной работой — `main` (историческая `algorithm` слита и удалена);
+рабочие ветки — `feat/<ID>-<slug>`, `fix/<ID>-<slug>`, `docs/<ID>-<slug>`.
 Защита `main` недоступна на бесплатном private-плане GitHub — нужно либо
 перевести репозиторий в public, либо оформить GitHub Pro (тогда включить
 ruleset/branch protection).

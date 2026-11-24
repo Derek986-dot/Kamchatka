@@ -44,10 +44,13 @@ TILES_DIR = os.path.join(DATA_DIR, "tiles")
 TILE_URL = os.environ.get("SNEGOPLAN_TILE_URL",
                           "https://tile.openstreetmap.org/{z}/{x}/{y}.png")
 TILE_USER_AGENT = "Snegoplan/0.1 (local pilot; Derek986-dot/Kamchatka)"
+TILE_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"RIFF")  # PNG / JPEG / WebP
+TILE_CACHE_MAX_PER_DIR = 5000
 
 sys.path.insert(0, os.path.join(BACKEND_DIR, "shiftplan"))
 
 from shiftplan import __version__  # noqa: E402
+from shiftplan.console import configure_stdio  # noqa: E402
 from shiftplan.hgs_plows import (  # noqa: E402
     HgsBinaryNotFoundError, HgsError, resolve_hgs_binary)
 from shiftplan.model import Problem  # noqa: E402
@@ -55,9 +58,47 @@ from shiftplan.plan import build_plan  # noqa: E402
 
 API_VERSION = __version__
 MAX_BODY = 64 * 1024 * 1024  # 64 MiB: достаточно для city input.json
+# Полный городской граф (~57 МБ JSON) отдаётся только по явному ?full=1:
+# без этого один запрос раздувал ответ и память сервера.
+MAX_FULL_GRAPH_BYTES = 8 * 1024 * 1024
 PLAN_LOCK = threading.Lock()
 ENGINES = ("swgi", "hgs")
 DEFAULT_ENGINE = "swgi"
+# Локальные origin, которым разрешено читать ответы API (dev-сервер SPA, сам API).
+LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
+
+
+def _announce(text, ascii_text):
+    """Напечатать приветствие, пережив консоль без кириллицы (cp1252/cp437).
+
+    ``configure_stdio()`` обычно уже переводит поток в UTF-8; ASCII-дубль
+    остаётся последней страховкой, если поток переконфигурировать нельзя.
+    """
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        print(ascii_text)
+
+
+def _is_local_origin(origin):
+    """True для http(s)://localhost:port и http(s)://127.0.0.1:port."""
+    try:
+        parsed = urlparse(origin)
+    except (AttributeError, ValueError):
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    return parsed.hostname in LOCAL_HOSTS
+
+
+def _inside(root, path):
+    """Абсолютный path лежит внутри root (по realpath, без выхода по симлинку)."""
+    try:
+        root_real = os.path.realpath(root)
+        path_real = os.path.realpath(path)
+        return os.path.commonpath([path_real, root_real]) == root_real
+    except (OSError, ValueError):
+        return False
 
 
 class ApiError(Exception):
@@ -117,7 +158,15 @@ def _tile_bytes(z, x, y):
         raise ApiError(502, "тайл-сервер недоступен: %s" % e) from None
     if not data:
         raise ApiError(502, "тайл-сервер вернул пустой ответ")
+    if not data.startswith(TILE_MAGIC):
+        # Раньше любой ответ (HTML ошибки, JSON) кэшировался и отдавался как image/png.
+        raise ApiError(502, "тайл-сервер вернул не изображение")
     os.makedirs(folder, exist_ok=True)
+    try:
+        if len(os.listdir(folder)) >= TILE_CACHE_MAX_PER_DIR:
+            return data  # кэш каталога полон: отдаём, но не пишем (иначе диск)
+    except OSError:
+        pass
     temp = path + ".tmp"
     with open(temp, "wb") as f:
         f.write(data)
@@ -126,12 +175,12 @@ def _tile_bytes(z, x, y):
 
 
 def _safe_join(root, relative):
-    """Абсолютный путь внутри root или None (защита от ../)."""
+    """Абсолютный путь внутри root или None (защита от ../ и симлинков)."""
     relative = unquote(str(relative)).replace("\\", "/").lstrip("/")
-    candidate = os.path.abspath(os.path.join(root, relative))
-    root_abs = os.path.abspath(root)
+    root_real = os.path.realpath(root)
+    candidate = os.path.realpath(os.path.join(root_real, relative))
     try:
-        if os.path.commonpath([candidate, root_abs]) != root_abs:
+        if os.path.commonpath([candidate, root_real]) != root_real:
             return None
     except ValueError:  # разные диски на Windows
         return None
@@ -302,6 +351,7 @@ def _graph_geojson(graph, bbox, max_edges, priority_max, tolerance, include_node
             },
         })
     if include_nodes:
+        # Узлы не входят в лимит max_edges: он про рёбра (контракт test_graph_viewport).
         for node in graph.get("nodes", []):
             lon, lat = node.get("lon"), node.get("lat")
             if lon is None or lat is None:
@@ -337,8 +387,26 @@ def _input_from_excel(raw, filename="input.xlsx"):
     except Exception as error:
         raise ApiError(400, "не удалось прочитать Excel: %s" % error) from None
 
+def _hgs_binary_option(value):
+    """Путь к HGS из тела запроса: только внутри репозитория, иначе 400.
 
-def _plan_from_payload(payload):
+    ``options.hgs`` приходит из недоверенного JSON, а ``resolve_hgs_binary``
+    проверяет лишь ``isfile``, после чего путь уходит в ``subprocess.run``.
+    Ограничение корнем проекта не даёт превратить ручку в запуск любого exe.
+    """
+    if value in (None, ""):
+        return None
+    if not isinstance(value, str):
+        raise ApiError(400, "options.hgs должен быть строкой с путём")
+    candidate = os.path.abspath(os.path.expanduser(value))
+    if not _inside(PROJECT_ROOT, candidate):
+        raise ApiError(
+            400, "options.hgs должен указывать внутрь репозитория "
+                 "(например backend/hgs/core/build/hgs)")
+    return candidate
+
+
+def _plan_from_payload(payload, default_engine=DEFAULT_ENGINE):
     if not isinstance(payload, dict):
         raise ApiError(400, "тело запроса должно быть JSON-объектом")
     data = payload.get("input")
@@ -359,7 +427,7 @@ def _plan_from_payload(payload):
             data = _load_json_file(path)
     if not isinstance(data, dict):
         raise ApiError(400, "поле input должно быть объектом input.json")
-    engine = payload.get("engine") or DEFAULT_ENGINE
+    engine = payload.get("engine") or default_engine
     if engine not in ENGINES:
         raise ApiError(400, f"engine должен быть одним из {list(ENGINES)}")
     options = payload.get("options") or {}
@@ -372,6 +440,7 @@ def _plan_from_payload(payload):
             "HGS не собран. Соберите backend/hgs/core (см. backend/hgs/core/README.md) "
             "или используйте engine=swgi.",
             {"hgs": hgs})
+    hgs_path = _hgs_binary_option(options.get("hgs"))
     try:
         problem = Problem(data)
     except (KeyError, TypeError, ValueError) as e:
@@ -381,7 +450,7 @@ def _plan_from_payload(payload):
             plan = build_plan(
                 problem,
                 engine=engine,
-                hgs_binary=options.get("hgs"),
+                hgs_binary=hgs_path,
                 hgs_time_limit_s=options.get("time_limit_s"),
                 hgs_seed=options.get("seed"),
             )
@@ -651,6 +720,9 @@ def _build_demo_plan(payload):
 
     generator = _demo_generator()
     snow_cm = payload.get("snow_cm", 8)
+    if isinstance(snow_cm, bool) or not isinstance(snow_cm, (int, float)):
+        raise ApiError(400, "snow_cm: ожидается число (см)")
+    snow_cm = max(0.0, min(60.0, float(snow_cm)))
 
     def count(name, default, minimum, maximum):
         raw = payload.get(name, contractor.get(name, default))
@@ -720,9 +792,17 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------------------------------------------------------------- helpers
     def _cors(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        """CORS только для локальных origin (dev-сервер SPA), не для всех.
+
+        ``Access-Control-Allow-Origin: *`` отдавался на все ответы, поэтому
+        любой открытый сайт мог читать ``/api/*`` и ``/data/*`` пользователя.
+        """
+        origin = self.headers.get("Origin")
+        if origin and _is_local_origin(origin):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
     def _send_json(self, status, payload):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -734,14 +814,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_text(self, status, text, content_type="text/plain; charset=utf-8"):
+    def _send_text(self, status, text, content_type="text/plain; charset=utf-8",
+                   head_only=False):
         body = text.encode("utf-8")
         self.send_response(status)
         self._cors()
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if not head_only:
+            self.wfile.write(body)
 
     def _send_bytes(self, status, body, content_type,
                     cache_control="public, max-age=86400"):
@@ -753,9 +835,9 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_file(self, path):
+    def _send_file(self, path, head_only=False):
         if not os.path.isfile(path):
-            return self._send_text(404, "not found")
+            return self._send_text(404, "not found", head_only=head_only)
         ext = os.path.splitext(path)[1].lower()
         explicit = {
             ".html": "text/html; charset=utf-8",
@@ -777,8 +859,25 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(size))
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
+        if head_only:
+            return
         with open(path, "rb") as f:
             shutil.copyfileobj(f, self.wfile)
+
+    def _method_not_allowed(self, allow, head_only=False):
+        body = json.dumps(
+            {"ok": False,
+             "error": {"message": "метод не поддерживается",
+                       "details": {"allow": allow}}},
+            ensure_ascii=False).encode("utf-8")
+        self.send_response(405)
+        self._cors()
+        self.send_header("Allow", allow)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if not head_only:
+            self.wfile.write(body)
 
     def _body(self):
         try:
@@ -795,6 +894,28 @@ class Handler(BaseHTTPRequestHandler):
         except (UnicodeDecodeError, json.JSONDecodeError) as e:
             raise ApiError(400, f"тело не JSON: {e}") from None
 
+    def _check_write_request(self):
+        """Отсечь кросс-доменные POST: они иначе проходят без preflight.
+
+        Браузер всегда присылает ``Origin`` на POST. Чужой origin -> 403,
+        локальный (или его отсутствие, т.е. не браузер) -> нужен JSON.
+        """
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return
+        if not _is_local_origin(origin):
+            raise ApiError(403, "запрос с чужого Origin запрещён")
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            raise ApiError(415, "Content-Type должен быть application/json")
+
+    def _respond_safely(self, status, payload):
+        """Отправить ответ, пережив уже закрытое клиентом соединение."""
+        try:
+            self._send_json(status, payload)
+        except (ConnectionError, TimeoutError):
+            return
+
     # -------------------------------------------------------------------- API
     def _api_get(self, path, query):
         if path == "/api/health":
@@ -809,14 +930,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/contractors":
             return self._send_json(200, {"ok": True, "contractors": _contractors()})
         if path == "/api/plans/demo":
-            candidates = (
-                ("city", os.path.join(EXAMPLES_DIR, "demo_plan_city.json")),
-                ("verify", os.path.join(PROJECT_ROOT, "out", "verify", "plan.json")),
-            )
-            for name, plan_path in candidates:
-                if os.path.isfile(plan_path):
-                    return self._send_json(200, {"ok": True, "name": name,
-                                                 "plan": _load_json_file(plan_path)})
+            plan_path = os.path.join(EXAMPLES_DIR, "demo_plan_city.json")
+            if os.path.isfile(plan_path):
+                return self._send_json(200, {"ok": True, "name": "city",
+                                             "plan": _load_json_file(plan_path)})
             raise ApiError(404, "демо-план не найден: data/examples/demo_plan_city.json")
         if path == "/api/analytics/demo":
             gps_path = os.path.join(EXAMPLES_DIR, "demo_gps_city.json")
@@ -893,6 +1010,15 @@ class Handler(BaseHTTPRequestHandler):
                     tolerance=max(0.0, tolerance),
                     include_nodes=query.get("nodes") == "1",
                 ))
+            if query.get("full") == "1":
+                return self._send_json(200, {"ok": True, "name": name,
+                                             "graph": graph})
+            if os.path.getsize(full) > MAX_FULL_GRAPH_BYTES:
+                raise ApiError(
+                    413,
+                    "граф больше %d МБ: используйте format=geojson&bbox=... "
+                    "или ?summary=1 (полный граф — только явный ?full=1)"
+                    % (MAX_FULL_GRAPH_BYTES // (1024 * 1024)))
             return self._send_json(200, {"ok": True, "name": name, "graph": graph})
         if path == "/api/examples":
             items = []
@@ -915,7 +1041,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _api_post(self, path):
         if path == "/api/plan":
-            return self._send_json(200, _plan_from_payload(self._body()))
+            return self._send_json(200, _plan_from_payload(
+                self._body(), getattr(self.server, "default_engine", DEFAULT_ENGINE)))
         if path == "/api/city/adapt":
             return self._send_json(200, _adapt_city(self._body()))
         if path == "/api/plans/build":
@@ -929,59 +1056,84 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    def do_GET(self):
+    def _query(self):
         parsed = urlparse(self.path)
-        path = unquote(parsed.path)
         query = {}
         if parsed.query:
             for part in parsed.query.split("&"):
                 if "=" in part:
                     k, v = part.split("=", 1)
                     query[unquote(k)] = unquote(v)
+        return unquote(parsed.path), query
+
+    def _static_path(self, path):
+        """Файл статики для GET/HEAD (frontend, data, index.html по умолчанию)."""
+        if path in ("", "/"):
+            index = os.path.join(WEB_DIST_DIR, "index.html")
+            return index if os.path.isfile(index) else os.path.join(FRONTEND_DIR, "index.html")
+        if path.startswith("/data/"):
+            return _safe_join(DATA_DIR, path[len("/data/"):])
+        dist_file = _safe_join(WEB_DIST_DIR, path.lstrip("/"))
+        if dist_file and os.path.isfile(dist_file):
+            return dist_file
+        full = _safe_join(FRONTEND_DIR, path)
+        if full and os.path.isdir(full):
+            full = os.path.join(full, "index.html")
+        return full
+
+    def _dispatch(self, handler):
+        """Общая обвязка: ApiError -> JSON, обрыв соединения -> тишина."""
         try:
-            if path.startswith("/api/"):
-                return self._api_get(path, query)
-            if path in ("", "/"):
-                index = os.path.join(WEB_DIST_DIR, "index.html")
-                if os.path.isfile(index):
-                    return self._send_file(index)
-                return self._send_file(os.path.join(FRONTEND_DIR, "index.html"))
-            if path.startswith("/data/"):
-                full = _safe_join(DATA_DIR, path[len("/data/"):])
-                return self._send_file(full) if full else self._send_text(404, "not found")
-            dist_file = _safe_join(WEB_DIST_DIR, path.lstrip("/"))
-            if dist_file and os.path.isfile(dist_file):
-                return self._send_file(dist_file)
-            full = _safe_join(FRONTEND_DIR, path)
-            if full and os.path.isdir(full):
-                full = os.path.join(full, "index.html")
-            return self._send_file(full) if full else self._send_text(404, "not found")
+            return handler()
         except ApiError as e:
-            return self._send_json(e.status, {"ok": False,
-                                              "error": {"message": e.message,
-                                                        "details": e.details}})
+            return self._respond_safely(e.status, {
+                "ok": False,
+                "error": {"message": e.message, "details": e.details}})
+        except (ConnectionError, TimeoutError):
+            # Клиент закрыл сокет посреди ответа (перезагрузка вкладки):
+            # отвечать некому, и попытка отправить 500 рождала каскад трейсбеков.
+            return
         except Exception as e:  # pragma: no cover - последняя линия защиты
             traceback.print_exc()
-            return self._send_json(500, {"ok": False,
-                                         "error": {"message": "внутренняя ошибка",
-                                                   "details": str(e)}})
+            return self._respond_safely(500, {
+                "ok": False,
+                "error": {"message": "внутренняя ошибка", "details": str(e)}})
+
+    def do_GET(self):
+        def handler():
+            path, query = self._query()
+            if path.startswith("/api/"):
+                return self._api_get(path, query)
+            full = self._static_path(path)
+            return (self._send_file(full) if full
+                    else self._send_text(404, "not found"))
+        return self._dispatch(handler)
+
+    def do_HEAD(self):
+        def handler():
+            path, _query = self._query()
+            if path.startswith("/api/"):
+                return self._method_not_allowed("GET, POST, OPTIONS",
+                                                head_only=True)
+            full = self._static_path(path)
+            return (self._send_file(full, head_only=True) if full
+                    else self._send_text(404, "not found", head_only=True))
+        return self._dispatch(handler)
 
     def do_POST(self):
-        parsed = urlparse(self.path)
-        path = unquote(parsed.path)
-        try:
+        def handler():
+            path, _query = self._query()
+            self._check_write_request()
             if path.startswith("/api/"):
                 return self._api_post(path)
             raise ApiError(404, f"неизвестный POST: {path}")
-        except ApiError as e:
-            return self._send_json(e.status, {"ok": False,
-                                              "error": {"message": e.message,
-                                                        "details": e.details}})
-        except Exception as e:  # pragma: no cover
-            traceback.print_exc()
-            return self._send_json(500, {"ok": False,
-                                         "error": {"message": "внутренняя ошибка",
-                                                   "details": str(e)}})
+        return self._dispatch(handler)
+
+    def do_PUT(self):
+        return self._dispatch(lambda: self._method_not_allowed("GET, POST, OPTIONS"))
+
+    do_PATCH = do_PUT
+    do_DELETE = do_PUT
 
     def log_message(self, fmt, *args):
         sys.stderr.write("[api] %s - %s\n" % (self.address_string(), fmt % args))
@@ -994,6 +1146,7 @@ def make_server(host="127.0.0.1", port=8080, engine=DEFAULT_ENGINE):
 
 
 def main(argv=None):
+    configure_stdio()
     ap = argparse.ArgumentParser(description="HTTP API + frontend Снегоплана")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8080)
@@ -1002,8 +1155,11 @@ def main(argv=None):
         help="движок по умолчанию для /api/plan (swgi работает без HGS)")
     args = ap.parse_args(argv)
     httpd = make_server(args.host, args.port, args.engine)
-    print(f"Снегоплан API: http://{args.host}:{args.port}/  "
-          f"(engine={args.engine}, hgs={'yes' if _hgs_info()['available'] else 'no'})")
+    _announce(
+        f"Снегоплан API: http://{args.host}:{args.port}/  "
+        f"(engine={args.engine}, hgs={'yes' if _hgs_info()['available'] else 'no'})",
+        f"Snegoplan API: http://{args.host}:{args.port}/  "
+        f"(engine={args.engine}, hgs={'yes' if _hgs_info()['available'] else 'no'})")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

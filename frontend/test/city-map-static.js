@@ -18,4 +18,10 @@ assert(html.includes('aria-live="polite"'),
   "load status should be announced to assistive technology");
 assert(worker.includes("JSON.parse(payload)") && worker.includes("type: \"progress\""),
   "worker should parse JSON and report download progress");
+assert(html.includes("esc(sourceNames[k]||k)"),
+  "coverage source names come from the graph file and must be escaped");
+assert(html.includes("e._bbox=[bw,bs,be,bn]") && html.includes("function viewBounds"),
+  "render must cull edges by the visible viewport instead of drawing all 81k");
+assert(html.includes("overlaps(e._bbox,vb)") && html.includes("overlaps(e._bbox,v)"),
+  "both render and hit-test must use per-edge bounding boxes");
 console.log("city-map static: all checks passed");

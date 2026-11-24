@@ -756,6 +756,7 @@ struct Solver {
             d.reserve(n);
             for (int j = 0; j < n; ++j) if (j != i) d.push_back(dist[i][j]);
             int k = std::min(par.nbClose, (int)d.size());
+            if (k < 0) k = 0;  // nb_close клампится в instance.cpp; защита от UB
             std::partial_sort(d.begin(), d.begin() + k, d.end());
             double s = 0;
             for (int q = 0; q < k; ++q) s += d[q];
@@ -904,6 +905,13 @@ Result solve(const Instance& in) {
     Model m(in);
     Solver s(m);
     s.run();
+    // Без этого солвер отдавал status "ok" с пустыми маршрутами и пустым
+    // unassigned (например при time_limit_s меньше времени старта): все задачи
+    // молча исчезали из результата.
+    if (!m.assigned.empty() && !(s.best.cost < INF)) {
+        throw std::runtime_error(
+            "no feasible solution found within the time budget");
+    }
     Result res;
     res.iterations = s.iter;
     res.timeS = s.elapsed();

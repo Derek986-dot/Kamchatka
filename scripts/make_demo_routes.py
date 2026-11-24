@@ -225,27 +225,29 @@ def reverse_way(way):
 
 
 def pick_chains(ways, count, per_route, coords):
-    """Assign streets to plows, preferring streets used by fewer plows.
+    """Цепочки улиц на плуг: одна улица — одному плугу.
 
-    When the district has enough candidate streets every plow gets its own
-    set; when it does not, the overlap is spread as evenly as possible.
+    Раньше ``used`` был локальным для цепочки, поэтому при нескольких плугах
+    одна и та же улица попадала в две цепочки и два плуга чистили её
+    одновременно. Если улиц меньше, чем плугов, повтор неизбежен — тогда
+    цепочка добирается из уже занятых (это явный, а не случайный дубль).
     """
     chains = []
+    taken = set()
     usage = {way["way_id"]: 0 for way in ways}
-    for _chain_index in range(count):
-        used = set()
-        available = [way for way in ways if way["way_id"] not in used]
-        if not available:
-            break
-        first = min(available, key=lambda way: (usage[way["way_id"]], -way["length"]))
-        used.add(first["way_id"])
+    for chain_index in range(count):
+        free = [way for way in ways if way["way_id"] not in taken]
+        pool = free or ways
+        first = pool[chain_index % len(pool)]
+        used = {first["way_id"]}
+        taken.add(first["way_id"])
         chain = [first]
         current = first["end"]
         for _ in range(per_route - 1):
             best = None
             best_key = None
             for way in ways:
-                if way["way_id"] in used:
+                if way["way_id"] in used or way["way_id"] in taken:
                     continue
                 for candidate in (way, reverse_way(way)):
                     distance = meters_between(coords[current], coords[candidate["start"]])
@@ -255,6 +257,7 @@ def pick_chains(ways, count, per_route, coords):
             if not best:
                 break
             used.add(best["way_id"])
+            taken.add(best["way_id"])
             chain.append(best)
             current = best["end"]
         for way in chain:

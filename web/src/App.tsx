@@ -311,6 +311,7 @@ export function App() {
     if (!result) throw new Error("backend не вернул план");
 
     const loaded = vehiclesFromPlan(result.plan);
+    const meta = result.plan.meta ?? {};
     const gpsDerivation = keepImportedGps
       ? deriveGpsDeviations(loaded, previousGps)
       : null;
@@ -325,10 +326,10 @@ export function App() {
     });
 
     setVehicles(loaded);
-    setDump(result.plan.dump ?? null);
-    setDepot(result.plan.depot ?? null);
-    setLoadPoints(result.plan.load_points ?? []);
-    setPlanMeta(result.plan.meta ?? null);
+    setDump(result.plan.dump ?? meta.dump ?? null);
+    setDepot(result.plan.depot ?? meta.depot ?? null);
+    setLoadPoints(result.plan.load_points ?? meta.load_points ?? []);
+    setPlanMeta(meta);
     setGps(keepImportedGps ? previousGps : result.analytics.gps);
     setGpsSource(
       keepImportedGps
@@ -778,7 +779,11 @@ export function App() {
         </main>
       </div>
 
-      {toast && <div className="toast">{toast}</div>}
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }

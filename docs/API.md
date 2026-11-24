@@ -13,8 +13,11 @@ python backend/api/server.py --port 8080 --engine swgi
 `--engine` задаёт движок по умолчанию для `/api/plan` (`swgi` или `hgs`).
 Переменная окружения: `SHIFTPLAN_API_ENGINE`.
 
-CORS: `Access-Control-Allow-Origin: *` (локальная разработка). Auth нет —
-не выставлять в интернет.
+CORS: заголовки `Access-Control-Allow-Origin` отдаются только для локальных
+origin (`http://127.0.0.1:<port>`, `http://localhost:<port>`); `*` больше не
+отправляется, чтобы сторонний сайт не мог читать локальный API. POST с чужим
+`Origin` отклоняется `403`, POST без `Content-Type: application/json`
+(кросс-доменная «простая» форма) — `415`. Auth нет — не выставлять в интернет.
 
 ## Правила контракта (Frontend ↔ Backend)
 
@@ -58,10 +61,13 @@ CORS: `Access-Control-Allow-Origin: *` (локальная разработка)
 | 200 | успех |
 | 204 | preflight |
 | 400 | невалидный JSON/поля/сценарий/данные |
+| 403 | POST с чужого `Origin` (кросс-доменная запись запрещена) |
 | 404 | endpoint или файл не найдены |
+| 405 | метод не поддерживается (`HEAD` на `/api/*`, `PUT/PATCH/DELETE`) |
 | 413 | тело больше 64 MiB |
+| 415 | POST без `Content-Type: application/json` (не с локального origin) |
 | 422 | запрошен HGS, но бинарник не найден; ошибка валидации движка |
-| 502 | HGS вернул ошибку |
+| 502 | HGS вернул ошибку, tile-сервер недоступен |
 | 500 | внутренняя ошибка |
 
 ---
@@ -142,13 +148,31 @@ Query:
 }
 ```
 
-Без `summary` -> `200`:
+Вьюпорт-режим (его использует SPA, чтобы не тянуть 57 МБ в браузер):
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `format` | `"geojson"` | — | включить GeoJSON-подграф |
+| `bbox` | `minlon,minlat,maxlon,maxlat` | `meta.bbox` | окно; сегменты, пересекающие окно |
+| `max_edges` | integer | 12000 | лимит рёбер (1…200000) |
+| `priority_max` | integer | 3 | только рёбра с `priority <= N` |
+| `simplify` | number | 0.00001 | допуск Douglas-Peucker в градусах (0 — выключить) |
+| `nodes` | `"1"` | — | добавить узлы окна как `Point` (не входят в `max_edges`) |
+| `full` | `"1"` | — | разрешить полный граф больше 8 МБ (осторожно: это мегабайты) |
 
 ```json
-{"ok": true, "name": "graph_city_data.js", "graph": {"meta": {}, "nodes": [], "edges": []}}
+{"type": "FeatureCollection", "features": [], "truncated": false,
+ "bbox": [158.55, 53.0, 158.65, 53.05]}
 ```
 
-`404` если файла нет; `400` если JSON не разобран.
+Без `summary`, `bbox` и `format` -> `200` с полным графом
+(`{"ok": true, "name": "...", "graph": {...}}`), но **только для графа
+≤ 8 МБ**. Большой городской граф (~57 МБ) без явного `?full=1` отдаёт
+`413` с подсказкой: один такой ответ — это 57 МБ в память и в сеть на каждый
+запрос.
+
+`404` если файла нет; `400` если JSON не разобран; `413` — граф больше 8 МБ и
+не указан `?full=1`.
 
 ---
 
@@ -175,6 +199,78 @@ Query:
 
 ---
 
+## `GET /api/contractors`
+
+Подрядчики из `data/contractors.json` (район и состав техники для демо-сборки).
+
+```json
+{"ok": true, "contractors": [
+  {"id": "mup", "name": "МУП «Спецавтохозяйство»",
+   "district": [158.60, 53.00, 158.72, 53.06],
+   "plows": 5, "loaders": 2, "trucks": 4}
+]}
+```
+
+---
+
+## `GET /api/plans/demo`
+
+Готовый демо-план (`data/examples/demo_plan_city.json`), чтобы SPA показала
+карту без расчёта.
+
+```json
+{"ok": true, "name": "city", "plan": {"meta": {}, "vehicles": []}}
+```
+
+`404` если демо-плана нет.
+
+---
+
+## `GET /api/analytics/demo`
+
+Демо-трек GPS и намеренное отклонение (`data/examples/demo_gps_city.json`).
+
+```json
+{"ok": true, "demo": {"vehicles": ["П-01"], "gps": [], "deviations": []}}
+```
+
+`404` если файла нет.
+
+---
+
+## `POST /api/plans/build`
+
+Демо-план района по реальному городскому графу (`scripts/make_demo_routes.py`).
+Единственная ручка, которая считает «городскую» картинку: плуги, погрузчики,
+самосвалы, полигон и GPS-отклонение.
+
+```json
+{
+  "contractor_id": "mup",
+  "bbox": [158.60, 53.00, 158.72, 53.06],
+  "snow_cm": 8,
+  "plows": 5, "loaders": 2, "trucks": 4, "ways_per_plow": 4
+}
+```
+
+| Поле | Тип | Обяз. | Описание |
+|---|---|---|---|
+| `contractor_id` | string | да | `id` из `GET /api/contractors` |
+| `bbox` | array(4) | нет | район; по умолчанию `district` подрядчика |
+| `snow_cm` | number | нет | 0…60, по умолчанию 8; вне диапазона зажимается |
+| `plows` | integer | нет | 1…50 |
+| `loaders` | integer | нет | 0…50 (0 при самосвалах — ошибка 422) |
+| `trucks` | integer | нет | 1…200 |
+| `ways_per_plow` | integer | нет | 1…20 |
+
+Ответ `200`: `{"ok": true, "contractor": {...}, "bbox": [...], "plan": {...},
+"analytics": {...}}`.
+
+Ошибки: `400` — неверный `bbox`/`snow_cm`/счётчики; `404` — нет подрядчика;
+`422` — район без магистралей, `loaders=0` при самосвалах.
+
+---
+
 ## `POST /api/plan`
 
 Главная ручка: считает план смены.
@@ -197,10 +293,10 @@ Query:
 |---|---|---|---|
 | `input` | object | да* | входной JSON (см. `data/README.md`) |
 | `input_path` | string | да* | альтернатива: имя файла из `data/examples/` |
-| `engine` | `"swgi"` \| `"hgs"` | нет | по умолчанию серверный |
-| `options.time_limit_s` | number | нет | лимит HGS, сек |
+| `engine` | `"swgi"` \| `"hgs"` | нет | по умолчанию серверный (`--engine`/`SHIFTPLAN_API_ENGINE`) |
+| `options.time_limit_s` | number | нет | лимит HGS, сек (> 0) |
 | `options.seed` | integer | нет | seed HGS |
-| `options.hgs` | string | нет | явный путь к HGS |
+| `options.hgs` | string | нет | явный путь к HGS **внутри репозитория** (иначе 400) |
 
 \* нужен ровно один из `input` / `input_path`.
 
@@ -226,7 +322,8 @@ Query:
 
 `errors`:
 
-- `400` — `input` не объект, невалидный `input.json`, ошибка данных;
+- `400` — `input` не объект, невалидный `input.json`, ошибка данных,
+  `options.hgs` вне репозитория;
 - `422` — `engine=hgs`, но бинарник не найден (в `details.hgs`);
 - `502` — HGS вернул ошибку.
 

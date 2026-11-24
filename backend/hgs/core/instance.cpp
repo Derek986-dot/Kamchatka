@@ -35,11 +35,19 @@ Instance loadInstance(const std::string& text) {
         in.classNames.push_back(cls->keys[c]);
         const Value* m = cls->vals[c].find("matrix");
         need((int)m->size() == N, "matrix of '" + cls->keys[c] + "' is not N x N");
+        need(!m->isNumericArray(),
+             "matrix of '" + cls->keys[c] + "' must be an array of N rows, "
+             "not a flat number array");
         std::vector<double> flat((size_t)N * N);
         for (int i = 0; i < N; ++i) {
             const Value& row = m->at((size_t)i);
             need(row.isArray() && (int)row.size() == N, "matrix row has wrong length");
             for (int j = 0; j < N; ++j) {
+                // Строковая матрица раньше молча читалась как нулевые времена.
+                if (!row.isNumericArray()) {
+                    need(row.arr[(size_t)j].isNumber(),
+                         "matrix cell must be a number");
+                }
                 double d = row.numAt((size_t)j);
                 flat[(size_t)i * N + j] = (d < 0 || !std::isfinite(d)) ? kUnreachable : d;
             }
@@ -116,6 +124,16 @@ Instance loadInstance(const std::string& text) {
         if (q.popMin < 2) q.popMin = 2;
         if (q.popGen < 1) q.popGen = 1;
         if (q.granularK < 1) q.granularK = 1;
+        // Верхние границы: 2*popMin и popMin+popGen считаются в int, а
+        // nb_close/nb_elite уходят в partial_sort — отрицательные значения
+        // и переполнение давали UB и повреждение кучи.
+        if (q.popMin > 1000000) q.popMin = 1000000;
+        if (q.popGen > 1000000) q.popGen = 1000000;
+        if (q.nbClose < 1) q.nbClose = 1;
+        if (q.nbElite < 1) q.nbElite = 1;
+        if (q.nbClose > 1000000) q.nbClose = 1000000;
+        if (q.nbElite > 1000000) q.nbElite = 1000000;
+        if (q.popInit > 1000000) q.popInit = 1000000;
     }
     return in;
 }
