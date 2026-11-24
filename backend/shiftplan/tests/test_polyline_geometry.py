@@ -12,6 +12,7 @@ sys.path.insert(0, ROOT)
 
 from shiftplan.model import Problem  # noqa: E402
 from shiftplan.plan import build_plan  # noqa: E402
+from shiftplan.router import Router  # noqa: E402
 
 # Прямая улица из трёх точек: 1 -> 2 -> 3, ~400 м на восток.
 CURVED = [[158.6000, 53.0000], [158.6030, 53.0000], [158.6060, 53.0000]]
@@ -87,6 +88,24 @@ def test_plan_work_and_windrow_keep_polyline():
     assert plan["windrows"]
     for w in plan["windrows"]:
         assert len(w["geometry"]["coordinates"]) == 3
+    # каждый перегон с рёбрами — линия не короче двух точек
+    for step in plow["timeline"]:
+        if step["kind"] == "travel" and step.get("edge_ids"):
+            assert len(step["geometry"]["coordinates"]) >= 2
+
+
+def test_path_geometry_stitches_edge_polylines():
+    problem = Problem(_input())
+    router = Router(problem, 0.0, 10.0)
+    # путь 1 -> 2 -> 1 по E1 и E2: 3 + 3 точки, стык не дублируется
+    coords = router.path_geometry([1, 2, 1], ["E1", "E2"])
+    assert len(coords) == 5
+    assert coords[0] == pytest.approx(CURVED[0])
+    assert coords[-1] == pytest.approx(CURVED[0])
+    assert coords[2] == pytest.approx(CURVED[-1])
+    # без edge_ids — прежнее поведение по узлам
+    assert router.path_geometry([1, 2]) == [problem.node_lonlat(1),
+                                            problem.node_lonlat(2)]
 
 
 def test_offset_right_is_constant_distance_on_straight_polyline():

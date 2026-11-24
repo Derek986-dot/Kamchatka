@@ -33,11 +33,15 @@ LOADING_NOTE = (
 
 
 def _geom(problem, leg):
+    if "geometry" in leg:
+        return {"type": "LineString", "coordinates": leg["geometry"]}
+    if leg.get("edge_ids"):
+        coords = problem.path_geometry(leg["edge_ids"])
+        if len(coords) >= 2:
+            return {"type": "LineString", "coordinates": coords}
     if "path" in leg:
         return {"type": "LineString",
                 "coordinates": [problem.node_lonlat(n) for n in leg["path"]]}
-    if "geometry" in leg:
-        return {"type": "LineString", "coordinates": leg["geometry"]}
     node = leg.get("point_node")
     if node is None:
         node = leg.get("to_node")

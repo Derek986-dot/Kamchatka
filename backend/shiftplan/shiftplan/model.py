@@ -129,6 +129,27 @@ class Problem:
         return [self.node_lonlat(edge["from_node"]),
                 self.node_lonlat(edge["to_node"])]
 
+    def path_geometry(self, edge_ids):
+        """Непрерывная полилиния пути по упорядоченным id рёбер.
+
+        Соседние рёбра сшиваются по совпадающей концевой точке; направление
+        ребра в пути всегда совпадает с его ``from_node -> to_node``, поэтому
+        геометрия берётся как есть.
+        """
+        coords = []
+        for eid in edge_ids or []:
+            edge = self.edge_by_id.get(eid)
+            if edge is None:
+                continue
+            geo = self.edge_geometry(edge)
+            if coords and len(coords[-1]) == 2 and len(geo[0]) == 2 \
+                    and abs(coords[-1][0] - geo[0][0]) < 1e-7 \
+                    and abs(coords[-1][1] - geo[0][1]) < 1e-7:
+                coords.extend(geo[1:])
+            else:
+                coords.extend(geo)
+        return coords
+
     @staticmethod
     def offset_right(line, dist_m):
         """Сдвиг линии вправо по ходу на ``dist_m`` метров.

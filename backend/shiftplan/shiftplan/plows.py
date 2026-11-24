@@ -110,7 +110,7 @@ def simulate(route, problem, router, plow, with_legs=False):
                 legs.append({"kind": "travel", "start_s": now, "end_s": now + t,
                              "from_node": node, "to_node": task.start_node,
                              "purpose": "deadhead", "edge_ids": edge_ids,
-                             "geometry": router.path_geometry(path)})
+                             "geometry": router.path_geometry(path, edge_ids)})
             now += t
         node = task.start_node
         start = max(now, task.ready_s)
@@ -137,7 +137,7 @@ def simulate(route, problem, router, plow, with_legs=False):
         legs.append({"kind": "travel", "start_s": now, "end_s": return_time,
                      "from_node": node, "to_node": plow["end_node"],
                      "purpose": "return", "edge_ids": edge_ids,
-                     "geometry": router.path_geometry(path)})
+                     "geometry": router.path_geometry(path, edge_ids)})
     overtime = max(0.0, return_time - float(plow["shift_end_s"]))
     return {"latency": latency, "deadhead": deadhead, "wait": wait,
             "return_time": return_time, "overtime": overtime,

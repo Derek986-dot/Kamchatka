@@ -140,7 +140,15 @@ class Router:
                     heapq.heappush(pq, (nd, v))
         return res
 
-    def path_geometry(self, path):
+    def path_geometry(self, path, edge_ids=None):
+        """Полилиния пути: по геометрии рёбер, если известны их id.
+
+        Без ``edge_ids`` — прежнее поведение (ломаная по узлам).
+        """
+        if edge_ids:
+            coords = self.problem.path_geometry(edge_ids)
+            if len(coords) >= 2:
+                return coords
         return [self.problem.node_lonlat(n) for n in path]
 
     def legs(self, path):
