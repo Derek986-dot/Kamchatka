@@ -167,6 +167,8 @@ const STATE = `(() => {
     clock: document.querySelector(".playback-clock")?.textContent || "",
     contractors: document.querySelector(".panel-content select")?.options.length || 0,
     playDisabled: document.querySelector(".playback .play")?.disabled,
+    basemap: Boolean(document.querySelector(".basemap-toggle")),
+    shiftStartDisabled: document.querySelector(".panel-content input[type=datetime-local]")?.disabled,
   });
 })()`;
 
@@ -233,9 +235,12 @@ const STATE = `(() => {
       JSON.stringify(current));
     check("playback disabled before build", current.playDisabled === true);
     check("contractors loaded", current.contractors === 3, String(current.contractors));
+    check("basemap toggle rendered", current.basemap === true);
+    check("shift-start field is honestly disabled", current.shiftStartDisabled === true);
 
     await cdp.eval(CLICK_BUILD);
-    const mup = await waitForState((s) => s.rows === 11 && s.message.includes("Снег 8 см"));
+    const mup = await waitForState(
+      (s) => s.rows === 11 && s.routes > 0 && s.message.includes("Снег 8 см"));
     check("MUP build: 11 vehicles", mup.rows === 11, String(mup.rows));
     check("MUP build: routes rendered", mup.routes > 0, String(mup.routes));
     check("MUP message is ok", mup.message.includes("Снег 8 см") && mup.messageClass.includes("ok"),
