@@ -240,15 +240,21 @@ Query:
 
 ## `POST /api/plans/build`
 
-Демо-план района по реальному городскому графу (`scripts/make_demo_routes.py`).
-Единственная ручка, которая считает «городскую» картинку: плуги, погрузчики,
-самосвалы, полигон и GPS-отклонение.
+План района: плуги, погрузчики, самосвалы, полигон. Два режима:
+
+- `engine=hgs` — HGS на реальном городском графе, обрезанном до ~1.6 км вокруг
+  центра района (полноценный расчёт, ~10 с); в ответе есть `diagnostics`,
+  `analytics` пустой;
+- `engine=swgi` (или серверный по умолчанию) — демо-генератор
+  `scripts/make_demo_routes.py`: те же машины плюс GPS-трек и отклонение.
 
 ```json
 {
   "contractor_id": "mup",
   "bbox": [158.60, 53.00, 158.72, 53.06],
   "snow_cm": 8,
+  "engine": "hgs",
+  "shift_start": "2026-11-24T08:00",
   "plows": 5, "loaders": 2, "trucks": 4, "ways_per_plow": 4
 }
 ```
@@ -258,16 +264,20 @@ Query:
 | `contractor_id` | string | да | `id` из `GET /api/contractors` |
 | `bbox` | array(4) | нет | район; по умолчанию `district` подрядчика |
 | `snow_cm` | number | нет | 0…60, по умолчанию 8; вне диапазона зажимается |
+| `engine` | `"swgi"` \| `"hgs"` | нет | по умолчанию серверный (`--engine`) |
+| `shift_start` | string | нет | локальное начало смены (`2026-11-24T08:00`), влияет на время в плане (режим HGS) |
 | `plows` | integer | нет | 1…50 |
 | `loaders` | integer | нет | 0…50 (0 при самосвалах — ошибка 422) |
 | `trucks` | integer | нет | 1…200 |
-| `ways_per_plow` | integer | нет | 1…20 |
+| `ways_per_plow` | integer | нет | 1…20 (только режим SWGI) |
 
-Ответ `200`: `{"ok": true, "contractor": {...}, "bbox": [...], "plan": {...},
-"analytics": {...}}`.
+Ответ `200`: `{"ok": true, "engine": "swgi"|"hgs", "contractor": {...},
+"bbox": [...], "plan": {...}, "analytics": {...}}`, для HGS дополнительно
+`"diagnostics": {...}`.
 
-Ошибки: `400` — неверный `bbox`/`snow_cm`/счётчики; `404` — нет подрядчика;
-`422` — район без магистралей, `loaders=0` при самосвалах.
+Ошибки: `400` — неверный `bbox`/`snow_cm`/счётчики/`engine`; `404` — нет
+подрядчика; `422` — район без магистралей, `loaders=0` при самосвалах,
+`engine=hgs` без собранного бинарника.
 
 ---
 
@@ -401,13 +411,14 @@ python scripts/fetch_tiles.py --zoom-min 11 --zoom-max 14 --yes
 
 | Путь | Источник |
 |---|---|
-| `/` | `frontend/index.html` |
+| `/` | `web/dist/index.html`, если SPA собрана; иначе `frontend/index.html` |
+| `/<файл>` | сначала `web/dist/`, затем `frontend/` (SPA-ассеты после `npm run build`) |
 | `/city-map.html` | `frontend/city-map.html` |
-| `/js/*`, `/css/*` | `frontend/` |
 | `/data/*` | `data/` (нужно для `city-map.html`) |
 
 HTML/JS отдаются с `Cache-Control: no-cache`; выход за пределы папок
-заблокирован.
+заблокирован. Чтобы backend отдавал SPA, её нужно собрать: `cd web && npm run build`
+(каталог `web/dist` в git не попадает).
 
 ---
 

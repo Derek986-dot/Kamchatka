@@ -15,6 +15,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -141,10 +142,14 @@ class Hardening(unittest.TestCase):
         self.assertIn("snow_cm", payload["error"]["message"])
 
     def test_hgs_option_outside_repo_is_rejected(self):
+        # Путь должен быть абсолютным и вне репозитория на любой ОС: строка
+        # "C:\Windows\..." на Linux считается относительной и попадает внутрь
+        # рабочего каталога, из-за чего проверка не срабатывала.
+        outside = os.path.join(tempfile.gettempdir(), "hgs-not-here.exe")
         status, _headers, payload = self.call(
             "POST", "/api/plan",
             body={"input_path": "input.json", "engine": "swgi",
-                  "options": {"hgs": "C:\\Windows\\System32\\whoami.exe"}},
+                  "options": {"hgs": outside}},
             headers={"Content-Type": "application/json"})
         self.assertEqual(status, 400)
         self.assertIn("options.hgs", payload["error"]["message"])

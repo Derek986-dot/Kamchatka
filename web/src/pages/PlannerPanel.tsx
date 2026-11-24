@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@gravity-ui/uikit";
 import type { Contractor, LonLatBbox } from "../api";
 import { classLabel, fmtDateTime, fmtDuration, planStats, plural, workStreets, type Vehicle } from "../demo";
@@ -271,9 +271,6 @@ export function PlannerPanel({
           onChange={(event) => onShiftStartChange(event.target.value)}
         />
       </label>
-      <p className="hint">
-        Смена в демо начинается с 00:00; выбор даты подключится к расчёту на этапе W2.
-      </p>
 
       <div className="row">
         <label className="field grow">
