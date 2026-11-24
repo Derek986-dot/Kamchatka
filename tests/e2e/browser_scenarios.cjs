@@ -234,9 +234,22 @@ const STATE = `(() => {
       }
       return false;
     };
+    // Слой маршрутов создаётся в обработчике map.on("load"): до него count()
+    // возвращает -1, и проверка «стартуем без маршрутов» падала на тайминге.
+    const waitForLayer = async (layer, timeoutMs = 20000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (await cdp.eval(
+          `Boolean(window.__snegoplanMap && window.__snegoplanMap.getLayer(${JSON.stringify(layer)}))`,
+        )) return true;
+        await sleep(200);
+      }
+      return false;
+    };
 
     check("map booted", await waitForMap());
-    await sleep(1500);
+    check("routes layer ready", await waitForLayer("routes-line"));
+    await sleep(800);
 
     let current = await state();
     check("starts without routes", current.rows === 0 && current.routes === 0,
