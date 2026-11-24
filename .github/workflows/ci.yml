@@ -2,8 +2,12 @@ name: ci
 
 on:
   push:
-    branches: [main, algorithm, "algorithm/*", "integration/*", "fix/*"]
+    branches: [main, "feature/**", "fix/**", "chore/**", "docs/**", "integration/**"]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   hgs:
