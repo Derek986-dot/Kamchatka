@@ -252,14 +252,17 @@ def test_timeline_geometry_and_bounds(plan):
 
 @pytest.mark.requires_hgs
 def test_sample_output_matches(problem, hgs_binary):
-    """Закоммиченный пример out/plan.json соответствует текущему HGS-входу
-    (тот же объём и число событий) -- защита от рассинхрона."""
-    if not os.path.exists(PLAN):
-        pytest.skip("out/plan.json ещё не создан")
-    plan = build_plan(problem, engine="hgs", hgs_binary=hgs_binary)
-    with open(PLAN, encoding="utf-8") as f:
-        saved = json.load(f)
-    assert saved["metrics"]["total"]["windrow_volume_m3"] == \
-        plan["metrics"]["total"]["windrow_volume_m3"]
-    assert len(saved["loads"]) == len(plan["loads"])
-    assert len(saved["unreachable"]) == len(plan["unreachable"])
+    """Повторный расчёт HGS на том же входе даёт тот же объём и события.
+
+    Раньше тест сравнивал с ``out/plan.json`` — артефактом, которого нет в
+    репозитории (``/out/`` в .gitignore), поэтому он всегда уходил в skip и не
+    проверял ничего. Теперь он самодостаточен: два прогона с одним seed.
+    """
+    first = build_plan(problem, engine="hgs", hgs_binary=hgs_binary,
+                       hgs_seed=1)
+    second = build_plan(problem, engine="hgs", hgs_binary=hgs_binary,
+                        hgs_seed=1)
+    assert first["metrics"]["total"]["windrow_volume_m3"] == \
+        second["metrics"]["total"]["windrow_volume_m3"]
+    assert len(first["loads"]) == len(second["loads"])
+    assert len(first["unreachable"]) == len(second["unreachable"])

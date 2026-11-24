@@ -9,9 +9,7 @@ DoR/DoD — [`docs/product/README.md`](docs/product/README.md); что за пр
 
 | Ветка | Смысл | Кто пушит |
 |---|---|---|
-| `main` | релизное состояние; тэги версий | только merge из трек-ветки при релизе (`WEB-12`) |
-| `algorithm` | текущая интеграционная ветка (алгоритм + API + UI) | через PR |
-| `map`, `web` | зарезервированы под треки; пока на initial-коммите | через PR |
+| `main` | релизное состояние; тэги версий; интеграция треков | через PR |
 | `feat/<ID>-<slug>` | новая функциональность, напр. `feat/WEB-15-operator-dashboard` | автор задачи |
 | `fix/<ID>-<slug>` | исправление дефекта, напр. `fix/MAP-05-polyline` | автор задачи |
 | `docs/<ID>-<slug>` | документация | автор задачи |
@@ -19,9 +17,13 @@ DoR/DoD — [`docs/product/README.md`](docs/product/README.md); что за пр
 Правила:
 
 - одна задача = одна ветка = один PR;
-- ветку создаём от актуальной трек-ветки (`algorithm`), не от `main`;
+- ветку создаём от актуального `main`;
 - `main` не пушим напрямую и не переписываем историю;
-- перед PR подтягиваем базу: `git fetch origin && git rebase origin/algorithm`.
+- перед PR подтягиваем базу: `git fetch origin && git rebase origin/main`.
+
+> Историческая ветка `algorithm` больше не существует: вся работа уже в `main`.
+> CI (`.github/workflows/ci.yml`) запускается на `main`, `feature/**`,
+> `feat/**`, `fix/**`, `chore/**`, `docs/**`, `integration/**` и на всех PR.
 
 Защита `main` (ruleset) включается, когда репозиторий станет public или будет
 оформлен GitHub Pro — до этого правило «не пушить в main» действует по

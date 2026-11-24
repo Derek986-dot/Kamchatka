@@ -204,6 +204,18 @@ const STATE = `(() => {
     await cdp.send("Runtime.enable");
 
     const state = async () => JSON.parse(await cdp.eval(STATE));
+    // Ждём состояние, а не фиксированные 3.5 с: на медленной машине расчёт
+    // занимает больше, и проверки уезжали на шаг назад (0 машин, чужое сообщение).
+    const waitForState = async (predicate, timeoutMs = 60000) => {
+      const deadline = Date.now() + timeoutMs;
+      let last = await state();
+      while (Date.now() < deadline) {
+        if (predicate(last)) return last;
+        await sleep(200);
+        last = await state();
+      }
+      return last;
+    };
     const waitForMap = async () => {
       const deadline = Date.now() + 15000;
       while (Date.now() < deadline) {
@@ -223,8 +235,7 @@ const STATE = `(() => {
     check("contractors loaded", current.contractors === 3, String(current.contractors));
 
     await cdp.eval(CLICK_BUILD);
-    await sleep(3500);
-    const mup = await state();
+    const mup = await waitForState((s) => s.rows === 11 && s.message.includes("Снег 8 см"));
     check("MUP build: 11 vehicles", mup.rows === 11, String(mup.rows));
     check("MUP build: routes rendered", mup.routes > 0, String(mup.routes));
     check("MUP message is ok", mup.message.includes("Снег 8 см") && mup.messageClass.includes("ok"),
@@ -233,8 +244,7 @@ const STATE = `(() => {
     await cdp.eval(SET_INPUT(".bbox-grid input", 0, "159.0"));
     await sleep(150);
     await cdp.eval(CLICK_BUILD);
-    await sleep(700);
-    const bad = await state();
+    const bad = await waitForState((s) => s.message.includes("Проверьте bbox"), 10000);
     check("invalid bbox shows an error", bad.message.includes("Проверьте bbox")
       && bad.messageClass.includes("err"), bad.message);
 
@@ -243,15 +253,13 @@ const STATE = `(() => {
     const hint = await cdp.eval("document.querySelector('.panel-content .hint')?.textContent || ''");
     check("contractor hint updates", hint.includes("Камчатка-Дорсервис"), hint);
     await cdp.eval(CLICK_BUILD);
-    await sleep(3500);
-    const north = await state();
+    const north = await waitForState((s) => s.rows === 9);
     check("Dorservice: 9 vehicles", north.rows === 9, String(north.rows));
 
     await cdp.eval(SET_SELECT("snegov"));
     await sleep(300);
     await cdp.eval(CLICK_BUILD);
-    await sleep(3500);
-    const west = await state();
+    const west = await waitForState((s) => s.rows === 6);
     check("Snegov: 6 vehicles", west.rows === 6, String(west.rows));
 
     await cdp.eval(SET_SELECT("mup"));
@@ -259,8 +267,8 @@ const STATE = `(() => {
     await cdp.eval(SET_INPUT(".panel-content input[type=number]", 0, "60"));
     await sleep(150);
     await cdp.eval(CLICK_BUILD);
-    await sleep(4500);
-    const heavy = await state();
+    const heavy = await waitForState(
+      (s) => s.rows === 11 && s.routes > 0 && s.message.includes("Снег 60 см"));
     check("heavy snow (60 cm) still builds", heavy.rows === 11 && heavy.routes > 0,
       JSON.stringify({ rows: heavy.rows, routes: heavy.routes }));
     check("heavy snow message", heavy.message.includes("Снег 60 см"), heavy.message);
@@ -268,8 +276,7 @@ const STATE = `(() => {
       `${mup.routes} -> ${heavy.routes}`);
 
     await cdp.eval('document.querySelector(".playback .play")?.click()');
-    await sleep(2500);
-    const playing = await state();
+    const playing = await waitForState((s) => s.clock !== "00:00", 10000);
     await cdp.eval('document.querySelector(".playback .play")?.click()');
     check("playback advances the clock", playing.clock !== "00:00", playing.clock);
 

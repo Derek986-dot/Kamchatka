@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main, "feature/**", "fix/**", "chore/**", "docs/**", "integration/**"]
+    branches: [main, "feature/**", "feat/**", "fix/**", "chore/**", "docs/**", "integration/**"]
   pull_request:
 
 concurrency:
@@ -36,7 +36,6 @@ jobs:
             BIN="$PWD/backend/hgs/core/build/hgs"
           fi
           echo "HGS_BIN=$(cygpath -w "$BIN" 2>/dev/null || echo "$BIN")" >> "$GITHUB_ENV"
-          "$BIN" --help 2>/dev/null || true
 
       - name: Upload hgs artifact
         uses: actions/upload-artifact@v4
@@ -47,6 +46,13 @@ jobs:
 
       - name: hgs core test harness (quick)
         run: python backend/hgs/tests/run_tests.py --hgs "${{ env.HGS_BIN }}" --quick
+
+      - name: hgs CLI flags
+        shell: bash
+        run: |
+          set -e
+          "$HGS_BIN" --version
+          "$HGS_BIN" --help
 
   shiftplan:
     name: shiftplan end-to-end (${{ matrix.os }})
@@ -184,5 +190,54 @@ jobs:
         with:
           lfs: true
       - name: Run stdlib scenario suite
-        run: python3 tests/backend/test_scenarios.py -v
+        run: |
+          python3 tests/backend/test_scenarios.py -v
+          python3 tests/backend/test_server_hardening.py -v
+
+  web-e2e:
+    name: SPA browser smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install python deps
+        run: pip install -e "backend/shiftplan[test]" -c backend/shiftplan/constraints.txt
+      - name: Install web deps
+        working-directory: web
+        run: npm ci
+      - name: Browser available?
+        id: browser
+        shell: bash
+        run: |
+          if [ -x /usr/bin/google-chrome ] || command -v google-chrome >/dev/null 2>&1 \
+             || [ -x /usr/bin/chromium ] || [ -x /usr/bin/chromium-browser ]; then
+            echo "ok=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=" >> "$GITHUB_OUTPUT"
+            echo "::warning::headless Chrome не найден — браузерный smoke пропущен"
+          fi
+      - name: Start backend and vite
+        if: steps.browser.outputs.ok == '1'
+        shell: bash
+        run: |
+          set -e
+          python backend/api/server.py --port 8080 > /tmp/api.log 2>&1 &
+          (cd web && npm run dev > /tmp/vite.log 2>&1 &)
+          for i in $(seq 1 90); do
+            if curl -sf http://127.0.0.1:8080/api/health >/dev/null \
+               && curl -sf http://127.0.0.1:5173/ >/dev/null; then
+              echo "servers are up"; exit 0
+            fi
+            sleep 1
+          done
+          echo "servers did not start"; tail -50 /tmp/api.log /tmp/vite.log; exit 1
+      - name: Run browser scenarios
+        if: steps.browser.outputs.ok == '1'
+        run: node tests/e2e/browser_scenarios.cjs
 
