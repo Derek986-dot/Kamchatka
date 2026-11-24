@@ -7,20 +7,28 @@
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+<a class="skip-link" href="#tab-plan">Перейти к содержимому</a>
 <header class="top">
   <div class="brand">❄ Снегоплан <span class="muted">· диспетчерская панель</span></div>
   <div class="head-right">
-    <span id="apiStatus" class="muted">backend: проверка…</span>
+    <span id="apiStatus" class="muted" role="status" aria-live="polite">backend: проверка…</span>
     <a class="btn small" href="city-map.html">Карта города</a>
-    <nav class="tabs">
-      <button class="tab-btn active" data-tab="plan">Планирование</button>
-      <button class="tab-btn" data-tab="analytics">Анализ</button>
+    <nav class="tabs" role="tablist" aria-label="Экраны диспетчерской">
+      <button class="tab-btn active" id="tabBtn-plan" role="tab" aria-selected="true"
+              aria-controls="tab-plan" data-tab="plan">Планирование</button>
+      <button class="tab-btn" id="tabBtn-analytics" role="tab" aria-selected="false"
+              aria-controls="tab-analytics" data-tab="analytics">Анализ</button>
     </nav>
   </div>
 </header>
+<div id="graphNote" class="graph-note" role="status" aria-live="polite" hidden>
+  <span id="graphNoteText"></span>
+  <button class="btn small" id="btnBboxLimit" type="button" hidden>Только видимая область</button>
+  <button class="btn small" id="btnBboxReset" type="button" hidden>Весь граф</button>
+</div>
 
 <!-- ===================== ПЛАНИРОВАНИЕ ===================== -->
-<section id="tab-plan" class="tab-page active">
+<section id="tab-plan" class="tab-page active" role="tabpanel" aria-labelledby="tabBtn-plan" tabindex="0">
   <div class="layout">
     <aside class="side">
       <h3>Смена и данные</h3>
@@ -30,15 +38,15 @@
         <label>Конец<br><input type="time" id="plEnd" value="08:00"></label>
       </div>
       <div class="row btns">
-        <button class="btn" id="btnDemoInput">Загрузить демовход</button>
-        <button class="btn primary" id="btnDemoPlan">Демо: вход + план</button>
+        <button class="btn" id="btnDemoInput" type="button">Загрузить демовход</button>
+        <button class="btn primary" id="btnDemoPlan" type="button">Демо: вход + план</button>
       </div>
       <div class="row btns">
-        <label class="btn file">Импорт входа (input.json)<input type="file" id="fileInput" accept=".json,application/json" hidden></label>
-        <label class="btn file">Импорт плана (plan.json)<input type="file" id="filePlan" accept=".json,application/json" hidden></label>
+        <label class="btn file">Импорт входа (input.json)<input type="file" id="fileInput" class="sr-only" accept=".json,application/json"></label>
+        <label class="btn file">Импорт плана (plan.json)<input type="file" id="filePlan" class="sr-only" accept=".json,application/json"></label>
       </div>
       <div class="row btns">
-        <button class="btn primary" id="btnBuild">Построить маршруты</button>
+        <button class="btn primary" id="btnBuild" type="button" aria-busy="false">Построить маршруты</button>
       </div>
       <details class="hint"><summary>Форматы и запуск</summary>
         Интерфейс не считает маршруты сам: план строит штатный
@@ -53,16 +61,16 @@
     </aside>
     <main class="content">
       <div class="map-head">
-        <span id="shiftInfo" class="muted"></span>
+        <span id="shiftInfo" class="muted" role="status" aria-live="polite"></span>
         <span class="map-tools">
-          <button class="btn small" id="btnZoomOut">−</button>
-          <button class="btn small" id="btnZoomIn">+</button>
-          <button class="btn small" id="btnFit">Подогнать</button>
+          <button class="btn small" id="btnZoomOut" type="button" aria-label="Уменьшить масштаб" title="Уменьшить масштаб">−</button>
+          <button class="btn small" id="btnZoomIn" type="button" aria-label="Увеличить масштаб" title="Увеличить масштаб">+</button>
+          <button class="btn small" id="btnFit" type="button" aria-label="Подогнать карту под данные" title="Подогнать карту под данные">Подогнать</button>
         </span>
       </div>
-      <div class="map-wrap" id="mapSlot-plan"><svg id="map"></svg></div>
-      <div id="legendBox" class="legend"></div>
-      <div id="planMsg" class="msg"></div>
+      <div class="map-wrap" id="mapSlot-plan"><svg id="map" role="img" tabindex="0" aria-label="Карта: базовый дорожный граф и маршруты машин. Стрелки — сдвиг, плюс и минус — масштаб, 0 — подогнать."></svg></div>
+      <div id="legendBox" class="legend" aria-label="Условные обозначения"></div>
+      <div id="planMsg" class="msg is-empty" role="status" aria-live="polite" aria-atomic="true">Нет данных: загрузите демовход или импортируйте input.json и plan.json.</div>
       <h3>Машины</h3>
       <div id="tlBox"></div>
       <div id="segDetails"></div>
@@ -72,7 +80,7 @@
 </section>
 
 <!-- ===================== АНАЛИЗ ===================== -->
-<section id="tab-analytics" class="tab-page">
+<section id="tab-analytics" class="tab-page" role="tabpanel" aria-labelledby="tabBtn-analytics" tabindex="0">
   <div class="layout">
     <aside class="side">
       <h3>Факт (GPS)</h3>
@@ -80,8 +88,8 @@
         <label>Дата смены<br><input type="date" id="anShiftDate"></label>
       </div>
       <div class="row btns">
-        <label class="btn file">Импорт GPS (CSV/JSON)<input type="file" id="fileGps" accept=".csv,.json,text/csv,application/json" hidden></label>
-        <button class="btn" id="btnDemoGps">Демотреки (план vs факт)</button>
+        <label class="btn file">Импорт GPS (CSV/JSON)<input type="file" id="fileGps" class="sr-only" accept=".csv,.json,text/csv,application/json"></label>
+        <button class="btn" id="btnDemoGps" type="button">Демотреки (план vs факт)</button>
       </div>
       <details class="hint"><summary>Формат импорта GPS</summary>
         CSV с заголовком — колонки машина
@@ -121,20 +129,20 @@
     </aside>
     <main class="content">
       <div class="map-head">
-        <span id="anInfo" class="muted"></span>
+        <span id="anInfo" class="muted" role="status" aria-live="polite"></span>
         <span class="map-tools">
-          <button class="btn small" id="btnZoomOut2">−</button>
-          <button class="btn small" id="btnZoomIn2">+</button>
-          <button class="btn small" id="btnFit2">Подогнать</button>
+          <button class="btn small" id="btnZoomOut2" type="button" aria-label="Уменьшить масштаб" title="Уменьшить масштаб">−</button>
+          <button class="btn small" id="btnZoomIn2" type="button" aria-label="Увеличить масштаб" title="Увеличить масштаб">+</button>
+          <button class="btn small" id="btnFit2" type="button" aria-label="Подогнать карту под данные" title="Подогнать карту под данные">Подогнать</button>
         </span>
       </div>
       <div class="map-wrap" id="mapSlot-analytics"></div>
-      <div class="legend">
+      <div class="legend" aria-label="Условные обозначения">
         <span class="lg"><i style="background:#dc2626"></i>факт (GPS)</span>
         <span class="lg"><i class="dash"></i>план выбранной машины</span>
         <span class="lg"><i style="background:#7dd3fc"></i>валы</span>
       </div>
-      <div id="anMsg" class="msg"></div>
+      <div id="anMsg" class="msg is-empty" role="status" aria-live="polite" aria-atomic="true">Нет GPS-точек: импортируйте CSV/JSON или сгенерируйте демотреки.</div>
       <h3>Таймлайн GPS</h3>
       <div id="anTl"></div>
     </main>

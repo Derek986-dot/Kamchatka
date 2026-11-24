@@ -222,8 +222,10 @@ window.SP = window.SP || {};
     /* Основной путь: backend считает план и возвращает plan.json.
        Если backend не запущен — остаёмся статическим просмотрщиком. */
     if (SP.api && SP.api.state.online && S.input) {
-      showDiag("Расчёт плана на сервере… (" + esc(S.inputName || "input.json") + ")", "ok");
+      showDiag("Расчёт плана на сервере… (" + esc(S.inputName || "input.json") + ")", "loading");
+      setBusy(true);
       SP.api.plan(S.input).then(function (res) {
+        setBusy(false);
         if (!res || !res.plan) throw new Error("ответ backend без plan");
         importPlanJson(JSON.stringify(res.plan), "backend:plan.json");
         var m = res.metrics || {};
@@ -232,6 +234,7 @@ window.SP = window.SP || {};
           (m.loads !== undefined ? m.loads : "?") + ", makespan " +
           SP.fmtDur(m.makespan_s || 0) + ".", "ok");
       }).catch(function (e) {
+        setBusy(false);
         showDiag("Ошибка расчёта на сервере: " + esc(e.message) + "<br>" +
           "Проверьте, что backend запущен: <code>python backend/api/server.py</code>.", "err");
       });
@@ -284,9 +287,12 @@ window.SP = window.SP || {};
   function renderTimelines() {
     var box = $("tlBox");
     if (!S.plan) {
-      box.innerHTML = "<p class='muted'>Таймлайны появятся после импорта plan.json (или демо-плана).</p>";
+      SP.ui.setState(box, "empty");
+      box.innerHTML = SP.ui.emptyBlock("Таймлайнов нет",
+        "Импортируйте plan.json или нажмите «Демо: вход + план» — здесь появятся полосы операций по машинам.");
       return;
     }
+    SP.ui.setState(box, null);
     var mx = timelineMax();
     var axis = "";
     for (var t = 0; t <= mx; t += 3600)
@@ -353,10 +359,11 @@ window.SP = window.SP || {};
   function renderMap() {
     var map = SP.app.map;
     map.clearItems();
-    if (S.input) map.setBaseGraph(S.input.nodes, S.input.edges);
+    var stats = null;
+    if (S.input) stats = map.setBaseGraph(S.input.nodes, S.input.edges);
     else if (S.plan) {
       // графа нет: масштаб по геометриям плана
-      map.setBaseGraph([], []);
+      stats = map.setBaseGraph([], []);
       var lines = [];
       S.plan.vehicles.forEach(function (v) {
         v.timeline.forEach(function (s) {
@@ -375,7 +382,11 @@ window.SP = window.SP || {};
         });
         map.bounds = [minx, miny, maxx, maxy]; map.fit();
       }
+    } else {
+      stats = map.setBaseGraph([], []);
     }
+    // WEB-05: предупреждение о большом графе (не блокирует интерфейс).
+    if (SP.app.noteGraph) SP.app.noteGraph(stats);
     if (!S.plan) { map.highlight(null); return; }
 
     // валы
@@ -449,6 +460,7 @@ window.SP = window.SP || {};
 
   function renderDiagnostics() {
     var box = $("diagBox");
+    SP.ui.setState(box, null);
     var h = "";
     if (S.plan) {
       var m = S.plan.metrics.total;
@@ -481,7 +493,9 @@ window.SP = window.SP || {};
         " рёбер, машин: плугов " + S.input.vehicles.plows.length + ", погрузчиков " + S.input.vehicles.loaders.length +
         ", самосвалов " + S.input.vehicles.trucks.length + ". Импортируйте plan.json для маршрутов.</p>";
     } else {
-      h += "<p class='muted'>Нет данных. Загрузите демо или импортируйте вход/план.</p>";
+      SP.ui.setState(box, "empty");
+      h += SP.ui.emptyBlock("Нет данных",
+        "Загрузите демовход или импортируйте вход/план: диагностика появится после расчёта.");
     }
     // Расхождение: импортированный план живёт по своему времени, панель — по своей смене.
     if (S.plan && !S.demo && S.plan.meta && Array.isArray(S.plan.meta.shift_s)) {
@@ -503,10 +517,16 @@ window.SP = window.SP || {};
     return "<div class='kpi " + (cls || "") + "'><div class='kpi-v'>" + esc(String(val)) + "</div><div class='kpi-l'>" + esc(label) + "</div></div>";
   }
 
+  /* Единый компонент сообщения: состояние -> класс .msg.is-<state> + aria-live.
+     Классы сохранены совместимыми со старыми именами (ok/err/warn). */
   function showDiag(html, cls) {
-    var b = $("planMsg");
-    b.className = "msg " + cls;
-    b.innerHTML = html;
+    return SP.ui.message($("planMsg"), cls || "info", html);
+  }
+
+  /* Кнопка «Построить маршруты»: aria-busy на время расчёта. */
+  function setBusy(busy) {
+    var b = $("btnBuild");
+    if (b) b.setAttribute("aria-busy", busy ? "true" : "false");
   }
 
   /* ---------- Легенда ---------- */
@@ -545,9 +565,12 @@ window.SP = window.SP || {};
   function renderSheet() {
     var box = $("sheetBox");
     if (!S.plan || !S.selectedVehicle) {
-      box.innerHTML = "<p class='muted'>Выберите машину — здесь будет маршрутный лист (печать / CSV UTF-8 с BOM).</p>";
+      SP.ui.setState(box, "empty");
+      box.innerHTML = SP.ui.emptyBlock("Маршрутный лист не выбран",
+        "Выберите машину в таймлайне — здесь появится маршрутный лист (печать / CSV UTF-8 с BOM).");
       return;
     }
+    SP.ui.setState(box, null);
     var v = S.plan.vehicles.find(function (x) { return x.id === S.selectedVehicle; });
     if (!v) return;
     var rows = sheetRows(v);
@@ -618,6 +641,7 @@ window.SP = window.SP || {};
       $("fileInput").addEventListener("change", function (e) {
         var f = e.target.files[0];
         if (!f) return;
+        showDiag("Чтение входа: " + esc(f.name) + "…", "loading");
         readFile(f, function (err, text) {
           if (err) return showDiag(esc(err.message), "err");
           importInputJson(text, f.name);
@@ -627,6 +651,7 @@ window.SP = window.SP || {};
       $("filePlan").addEventListener("change", function (e) {
         var f = e.target.files[0];
         if (!f) return;
+        showDiag("Чтение плана: " + esc(f.name) + "…", "loading");
         readFile(f, function (err, text) {
           if (err) return showDiag(esc(err.message), "err");
           importPlanJson(text, f.name);
