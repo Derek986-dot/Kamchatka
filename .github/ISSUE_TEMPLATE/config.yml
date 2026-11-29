@@ -1,8 +1,0 @@
-blank_issues_enabled: true
-contact_links:
-  - name: Продукт и сценарии
-    url: https://github.com/Derek986-dot/Kamchatka/blob/algorithm/docs/PRODUCT.md
-    about: Что за продукт, роли, сценарии и критерии готовности
-  - name: Правила работы
-    url: https://github.com/Derek986-dot/Kamchatka/blob/algorithm/CONTRIBUTING.md
-    about: Ветки, коммиты, PR и проверки
