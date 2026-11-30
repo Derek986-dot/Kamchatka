@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kamchatka — открытый маршрут</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1>Kamchatka — маршрут А → Б</h1>
+    <p class="hint">
+      Выберите на карте старт и финиш, затем профиль машины и нажмите
+      «Рассчитать». Карту можно тянуть мышью и масштабировать колесом.
+    </p>
+  </header>
+
+  <main class="app-main">
+    <section class="toolbar" aria-label="Управление маршрутом">
+      <button type="button" id="pick-start" aria-pressed="false">Выбрать старт</button>
+      <button type="button" id="pick-finish" aria-pressed="false">Выбрать финиш</button>
+      <label for="profile">Профиль</label>
+      <select id="profile" disabled></select>
+      <button type="button" id="calculate" disabled>Рассчитать</button>
+    </section>
+
+    <section class="map-wrap">
+      <canvas id="map" aria-label="Карта Хабаровска"></canvas>
+    </section>
+
+    <section class="readout">
+      <p id="status" role="status" aria-live="polite">Загрузка карты…</p>
+      <dl id="result" hidden>
+        <div class="metric">
+          <dt>Расстояние</dt>
+          <dd id="result-distance">—</dd>
+        </div>
+        <div class="metric">
+          <dt>Время</dt>
+          <dd id="result-duration">—</dd>
+        </div>
+      </dl>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

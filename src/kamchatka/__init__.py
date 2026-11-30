@@ -45,6 +45,7 @@ from .errors import (
 )
 from .exact import (
     ExactResult,
+    OpenRoute,
     SearchStats,
     SolutionStep,
     SolveLimits,
@@ -57,6 +58,8 @@ from .exact import (
     quantize_mm,
     quantize_us,
     solve_exact,
+    solve_open_route,
+    verify_no_route,
     verify_solution,
 )
 from .geometry import haversine_m, length_m
@@ -102,6 +105,7 @@ from .run import (
     Vehicle,
     build_run_document,
     read_run,
+    restore_scenario,
     write_run,
 )
 from .scenario import EdgeCost, EdgeOverride, EdgePatch, Scenario
@@ -134,6 +138,7 @@ __all__ = [
     "MapLoadError",
     "Node",
     "NodeId",
+    "OpenRoute",
     "PathProblem",
     "PathValidationError",
     "Restriction",
@@ -199,7 +204,10 @@ __all__ = [
     "quantize_mm",
     "quantize_us",
     "read_run",
+    "restore_scenario",
     "solve_exact",
+    "solve_open_route",
+    "verify_no_route",
     "verify_solution",
     "write_run",
 ]

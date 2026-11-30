@@ -28,12 +28,21 @@ from typing import Any, Final
 from .errors import (
     InvalidSolverInputError,
     RunFormatError,
+    ScenarioError,
     UnsupportedShiftLimitError,
 )
-from .exact import ExactResult, SolveStatus, Task, UnservedReason
+from .exact import (
+    ExactResult,
+    SolveLimits,
+    SolveStatus,
+    Task,
+    UnservedReason,
+    verify_no_route_binding,
+    verify_solution,
+)
 from .graph import RoadGraph
-from .model import TravelMode, VertexRef
-from .scenario import Scenario
+from .model import EdgeKey, TravelMode, VertexRef
+from .scenario import EdgeOverride, Scenario
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -49,10 +58,12 @@ __all__ = [
     "Vehicle",
     "build_run_document",
     "read_run",
+    "restore_limits",
+    "restore_scenario",
     "write_run",
 ]
 
-SCHEMA_VERSION: Final = 1
+SCHEMA_VERSION: Final = 2
 """Version of the saved-run format understood by this module."""
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -199,6 +210,7 @@ class RunScenario:
     depot: VertexRef
     vehicle: Vehicle
     tasks: tuple[RunTask, ...]
+    overrides: Mapping[EdgeKey, EdgeOverride] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         try:
@@ -219,6 +231,11 @@ class RunScenario:
         if len(ids) != len(set(ids)):
             raise RunFormatError("scenario.tasks contains duplicate task ids")
         object.__setattr__(self, "tasks", tasks)
+        overrides = dict(self.overrides)
+        if any(not isinstance(key, EdgeKey) or not isinstance(value, EdgeOverride)
+               for key, value in overrides.items()):
+            raise RunFormatError("scenario.overrides must map EdgeKey to EdgeOverride")
+        object.__setattr__(self, "overrides", MappingProxyType(overrides))
 
 
 @dataclass(frozen=True, slots=True)
@@ -450,10 +467,10 @@ class RunDocument:
         if (
             isinstance(self.schema_version, bool)
             or not isinstance(self.schema_version, int)
-            or self.schema_version != SCHEMA_VERSION
+            or self.schema_version not in (1, SCHEMA_VERSION)
         ):
             raise RunFormatError(
-                f"schema_version must be {SCHEMA_VERSION}, got {self.schema_version!r}"
+                f"unsupported schema_version {self.schema_version!r}"
             )
         object.__setattr__(
             self, "run_id", _require_str(self.run_id, field_name="run_id")
@@ -466,6 +483,10 @@ class RunDocument:
             raise RunFormatError("solver must be a SolverInfo")
         if not isinstance(self.scenario, RunScenario):
             raise RunFormatError("scenario must be a RunScenario")
+        if self.schema_version == 1 and self.scenario.overrides:
+            raise RunFormatError(
+                "schema_version 1 does not support scenario.overrides"
+            )
         if not isinstance(self.result, RunResult):
             raise RunFormatError("result must be a RunResult")
 
@@ -531,6 +552,13 @@ class RunDocument:
                     "transit_speed_kmh": vehicle.transit_speed_kmh,
                     "max_shift_s": vehicle.max_shift_s,
                 },
+                **({"overrides": [
+                    {"way_id": key.way_id, "from_vertex": key.from_vertex,
+                     "to_vertex": key.to_vertex, "closed": override.closed,
+                     "service_speed_kmh": override.service_speed_kmh,
+                     "transit_speed_kmh": override.transit_speed_kmh, "width_m": override.width_m}
+                    for key, override in sorted(self.scenario.overrides.items())
+                ]} if self.schema_version >= 2 else {}),
                 "tasks": [
                     {
                         "task_id": task.task_id,
@@ -598,9 +626,12 @@ class RunDocument:
             ),
         )
 
-        scenario_map = _require_exact_keys(
-            top["scenario"], {"depot", "vehicle", "tasks"}, context="scenario"
-        )
+        if schema_version not in (1, SCHEMA_VERSION):
+            raise RunFormatError(f"unsupported schema_version {schema_version}")
+        scenario_keys = {"depot", "vehicle", "tasks"}
+        if schema_version >= 2:
+            scenario_keys.add("overrides")
+        scenario_map = _require_exact_keys(top["scenario"], scenario_keys, context="scenario")
         depot_map = _require_exact_keys(
             scenario_map["depot"], {"way_id", "vertex_index"}, context="scenario.depot"
         )
@@ -665,7 +696,8 @@ class RunDocument:
                 )
             )
         run_scenario = RunScenario(
-            depot=depot, vehicle=vehicle, tasks=tuple(run_tasks)
+            depot=depot, vehicle=vehicle, tasks=tuple(run_tasks),
+            overrides=_parse_overrides(scenario_map.get("overrides", [])),
         )
 
         result_map = _require_exact_keys(
@@ -777,6 +809,70 @@ class RunDocument:
         )
 
 
+def _parse_overrides(payload: Any) -> dict[EdgeKey, EdgeOverride]:
+    if not isinstance(payload, list):
+        raise RunFormatError("scenario.overrides must be a JSON array")
+    overrides: dict[EdgeKey, EdgeOverride] = {}
+    key_fields = ("way_id", "from_vertex", "to_vertex")
+    setting_fields = ("closed", "service_speed_kmh", "transit_speed_kmh", "width_m")
+    for index, entry in enumerate(payload):
+        context = f"scenario.overrides[{index}]"
+        row = _require_exact_keys(entry, set(key_fields + setting_fields), context=context)
+        key = EdgeKey(*(_require_int(row[name], field_name=name, minimum=0)
+                        for name in key_fields))
+        if abs(key.from_vertex - key.to_vertex) != 1 or key in overrides:
+            raise RunFormatError(f"{context}: duplicate or non-atomic edge {key}")
+        try:
+            overrides[key] = EdgeOverride(**{name: row[name] for name in setting_fields})
+        except (ScenarioError, TypeError, OverflowError) as error:
+            raise RunFormatError(f"{context}: {error}") from error
+    return overrides
+
+
+def restore_scenario(document: RunDocument, graph: RoadGraph) -> Scenario:
+    """Restore v2 inputs against the exact map and turn restriction mode."""
+    if document.schema_version == 1:
+        raise RunFormatError("v1 may have lost edge overrides and cannot be replayed reliably")
+    if document.map_sha256 != graph.map_sha256:
+        raise RunFormatError("run map SHA-256 does not match the graph")
+    strict = document.solver.parameters.get("strict_restrictions")
+    if not isinstance(strict, bool) or strict != graph.strict_restrictions:
+        raise RunFormatError("run restriction mode does not match the graph")
+    for key in document.scenario.overrides:
+        if key not in graph.edges:
+            raise RunFormatError(f"override references unknown edge {key}")
+    vehicle = document.scenario.vehicle
+    return Scenario(
+        edges=graph.edges, overrides=document.scenario.overrides,
+        service_speed_kmh=vehicle.service_speed_kmh, transit_speed_kmh=vehicle.transit_speed_kmh,
+    )
+
+
+def restore_limits(document: RunDocument) -> SolveLimits | None:
+    """Return the exact search budget recorded in ``document``, if known.
+
+    Old or hand-built documents without ``solver.parameters.limits`` do not
+    record a budget. ``None`` then means the budget is unknown; the current
+    defaults are never substituted.
+    """
+    if not isinstance(document, RunDocument):
+        raise RunFormatError("document must be a RunDocument")
+    payload = document.solver.parameters.get("limits")
+    if payload is None:
+        return None
+    row = _require_exact_keys(
+        payload, {"max_tasks", "max_states"}, context="solver.parameters.limits"
+    )
+    return SolveLimits(
+        max_tasks=_require_int(
+            row["max_tasks"], field_name="limits.max_tasks", minimum=0
+        ),
+        max_states=_require_int(
+            row["max_states"], field_name="limits.max_states", minimum=0
+        ),
+    )
+
+
 def build_run_document(
     *,
     run_id: str,
@@ -793,8 +889,16 @@ def build_run_document(
     """Turn a solved ``ExactResult`` into a validated run document.
 
     The solver itself never writes anything; this is the explicit boundary
-    between computation and persistence. ``max_shift_s`` is outside the exact
-    benchmark contract and is rejected instead of being silently ignored.
+    between computation and persistence. Before any DTO is built, the claimed
+    result is replayed with :func:`verify_solution` against the supplied graph,
+    scenario, depot, and tasks, so a document cannot assert a trip that its own
+    inputs do not support. A ``no_route`` result is additionally required to be
+    bound to exactly these inputs (:func:`verify_no_route_binding`), without
+    repeating the search. When the result records the exact search budget, it is
+    written to ``solver.parameters.limits`` as the single source of truth; an
+    unknown budget is left unrecorded instead of substituting the defaults.
+    ``max_shift_s`` is outside the exact benchmark
+    contract and is rejected instead of being silently ignored.
     """
     if not isinstance(result, ExactResult):
         raise InvalidSolverInputError(f"result must be an ExactResult, got {result!r}")
@@ -806,6 +910,9 @@ def build_run_document(
         )
 
     task_list = tuple(tasks)
+    verify_solution(graph, scenario, depot, task_list, result)
+    if result.status is SolveStatus.NO_ROUTE:
+        verify_no_route_binding(graph, scenario, depot, task_list, result)
     run_tasks = tuple(
         RunTask(
             task_id=task.task_id,
@@ -825,6 +932,7 @@ def build_run_document(
             max_shift_s=max_shift_s,
         ),
         tasks=run_tasks,
+        overrides=scenario.overrides,
     )
 
     if result.status is SolveStatus.COMPLETE:
@@ -861,24 +969,40 @@ def build_run_document(
         status=status, steps=run_steps, unserved=run_unserved, totals=totals
     )
 
+    parameters: dict[str, Any]
     if solver is None:
         from . import __version__
 
-        solver = SolverInfo(
-            name="exact",
-            version=__version__,
-            seed=seed,
-            parameters={
-                "quantization": {
-                    "distance": "floor(m*1000+0.5) mm",
-                    "duration": "floor(s*1000000+0.5) us",
-                },
-                "strict_restrictions": result.strict_restrictions,
-                "task_count": result.stats.task_count,
-                "expanded_states": result.stats.expanded_states,
-                "discovered_states": result.stats.discovered_states,
+        name, version, seed_value = "exact", __version__, seed
+        parameters = {
+            "quantization": {
+                "distance": "floor(m*1000+0.5) mm",
+                "duration": "floor(s*1000000+0.5) us",
             },
-        )
+            "strict_restrictions": result.strict_restrictions,
+            "task_count": result.stats.task_count,
+            "expanded_states": result.stats.expanded_states,
+            "discovered_states": result.stats.discovered_states,
+        }
+    else:
+        name, version, seed_value = solver.name, solver.version, solver.seed
+        parameters = dict(solver.parameters)
+        parameters["strict_restrictions"] = result.strict_restrictions
+
+    # The result of the original solve is the single source of truth for the
+    # budget. A user-supplied SolverInfo can neither hide the actual limits nor
+    # pass its own values off as the budget of a run that never recorded one.
+    if result.limits is None:
+        parameters.pop("limits", None)
+    else:
+        parameters["limits"] = {
+            "max_tasks": result.limits.max_tasks,
+            "max_states": result.limits.max_states,
+        }
+
+    solver = SolverInfo(
+        name=name, version=version, seed=seed_value, parameters=parameters
+    )
 
     return RunDocument(
         run_id=run_id,

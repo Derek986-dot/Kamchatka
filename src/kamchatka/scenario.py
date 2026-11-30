@@ -122,7 +122,10 @@ class Scenario:
     def __post_init__(self) -> None:
         _validate_speed(self.service_speed_kmh, field_name="service_speed_kmh")
         _validate_speed(self.transit_speed_kmh, field_name="transit_speed_kmh")
-        object.__setattr__(self, "overrides", MappingProxyType(dict(self.overrides)))
+        overrides = dict(self.overrides)
+        for edge_key in overrides:
+            self._edge(edge_key)
+        object.__setattr__(self, "overrides", MappingProxyType(overrides))
 
     @classmethod
     def new(

@@ -37,11 +37,12 @@ converted to metres and seconds when a run document is built.
 from __future__ import annotations
 
 import heapq
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import count
 from math import floor, isfinite
+from types import MappingProxyType
 from typing import Final
 
 from .errors import (
@@ -60,12 +61,14 @@ from .errors import (
     UnsupportedRestrictionError,
 )
 from .graph import RoadGraph
-from .model import EdgeKey, NodeId, SpanRef, TravelMode, VertexRef
-from .scenario import EdgeCost, Scenario
+from .model import Edge, EdgeKey, NodeId, SpanRef, TravelMode, VertexRef
+from .scenario import EdgeCost, EdgeOverride, Scenario
 from .turns import AllowedNext, TurnState
 
 __all__ = [
     "ExactResult",
+    "NoRouteBinding",
+    "OpenRoute",
     "SearchStats",
     "SolutionStep",
     "SolveLimits",
@@ -78,6 +81,9 @@ __all__ = [
     "quantize_mm",
     "quantize_us",
     "solve_exact",
+    "solve_open_route",
+    "verify_no_route",
+    "verify_no_route_binding",
     "verify_solution",
 ]
 
@@ -247,8 +253,33 @@ class SearchStats:
 
 
 @dataclass(frozen=True, slots=True)
+class NoRouteBinding:
+    """Immutable snapshot of the inputs that produced a ``no_route`` result.
+
+    The edge table is kept by identity: only the very same ``graph.edges``
+    object proves that the result was computed against this graph's geometry.
+    Everything else is stored by value so a later mutation of the caller's
+    containers cannot change the recorded inputs.
+    """
+
+    edges: Mapping[EdgeKey, Edge]
+    strict_restrictions: bool
+    service_speed_kmh: float
+    transit_speed_kmh: float
+    overrides: Mapping[EdgeKey, EdgeOverride]
+    depot: VertexRef
+    tasks: frozenset[Task]
+    limits: SolveLimits
+
+
+@dataclass(frozen=True, slots=True)
 class ExactResult:
-    """A complete optimum or a proven ``no_route`` outcome."""
+    """A complete optimum or a proven ``no_route`` outcome.
+
+    ``limits`` records the exact search budget actually used. ``None`` means
+    the budget is unknown, e.g. for a hand-built result; callers must not fill
+    in the current defaults.
+    """
 
     status: SolveStatus
     steps: tuple[SolutionStep, ...]
@@ -257,6 +288,8 @@ class ExactResult:
     cost: TripCost | None
     stats: SearchStats
     strict_restrictions: bool
+    no_route_binding: NoRouteBinding | None = None
+    limits: SolveLimits | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -431,6 +464,16 @@ def _plan_task(
     )
 
 
+def _edges_match(graph: RoadGraph, scenario: Scenario) -> bool:
+    """Whether ``scenario`` was built from this exact graph edge table.
+
+    ``Scenario`` excludes ``edges`` from equality, so two scenarios with the
+    same speeds can compare equal while pointing at different geometry. Only
+    identity proves that the graph and the scenario agree on edge lengths.
+    """
+    return getattr(scenario, "edges", None) is graph.edges
+
+
 def _validate_speeds(scenario: Scenario) -> None:
     """The benchmark requires both static scenario speeds to be present."""
     for name, value in (
@@ -467,12 +510,44 @@ def _relax(
         raise StateLimitExceeded(limit=max_states)
 
 
+def _no_route_binding(
+    graph: RoadGraph,
+    scenario: Scenario,
+    depot: VertexRef,
+    task_list: tuple[Task, ...],
+    limits: SolveLimits,
+) -> NoRouteBinding:
+    """Snapshot the inputs of a ``no_route`` search.
+
+    ``Scenario`` excludes ``edges`` from equality, so the binding keeps the
+    graph's own edge table by identity instead of copying it.
+    """
+    service_speed = scenario.service_speed_kmh
+    transit_speed = scenario.transit_speed_kmh
+    if service_speed is None or transit_speed is None:  # pragma: no cover
+        raise InvalidSolverInputError(
+            "scenario must define both service_speed_kmh and transit_speed_kmh"
+        )
+    normalized_depot = depot if isinstance(depot, VertexRef) else VertexRef(*depot)
+    return NoRouteBinding(
+        edges=graph.edges,
+        strict_restrictions=graph.strict_restrictions,
+        service_speed_kmh=service_speed,
+        transit_speed_kmh=transit_speed,
+        overrides=MappingProxyType(dict(scenario.overrides)),
+        depot=normalized_depot,
+        tasks=frozenset(task_list),
+        limits=limits,
+    )
+
+
 def _build_complete(
     plans: tuple[_TaskPlan, ...],
     labels: dict[_StateKey, _Label],
     final_key: _StateKey,
     expanded: int,
     strict: bool,
+    limits: SolveLimits,
 ) -> ExactResult:
     """Turn predecessor actions into published steps and integer totals."""
     actions: list[_Action] = []
@@ -541,6 +616,7 @@ def _build_complete(
         cost=cost,
         stats=stats,
         strict_restrictions=strict,
+        limits=limits,
     )
 
 
@@ -560,6 +636,10 @@ def solve_exact(
     """
     if not isinstance(limits, SolveLimits):
         raise InvalidSolverInputError(f"limits must be SolveLimits, got {limits!r}")
+    if not _edges_match(graph, scenario):
+        raise InvalidSolverInputError(
+            "graph and scenario are incompatible: scenario.edges is not graph.edges"
+        )
     _validate_speeds(scenario)
     depot_node = _resolve_depot(graph, depot)
 
@@ -587,6 +667,7 @@ def solve_exact(
             cost=TripCost(0, 0),
             stats=SearchStats(0, 0, 0),
             strict_restrictions=graph.strict_restrictions,
+            limits=limits,
         )
 
     plans = tuple(
@@ -613,6 +694,10 @@ def solve_exact(
             cost=None,
             stats=SearchStats(0, 0, len(plans)),
             strict_restrictions=graph.strict_restrictions,
+            no_route_binding=_no_route_binding(
+                graph, scenario, depot, task_list, limits
+            ),
+            limits=limits,
         )
 
     full_mask = (1 << len(plans)) - 1
@@ -641,7 +726,7 @@ def solve_exact(
 
         if node == depot_node and mask == full_mask:
             return _build_complete(
-                plans, labels, key, expanded, graph.strict_restrictions
+                plans, labels, key, expanded, graph.strict_restrictions, limits
             )
 
         for item in _allowed(graph, node, state, scenario):
@@ -693,6 +778,216 @@ def solve_exact(
         cost=None,
         stats=SearchStats(expanded, len(labels), len(plans)),
         strict_restrictions=graph.strict_restrictions,
+        no_route_binding=_no_route_binding(graph, scenario, depot, task_list, limits),
+        limits=limits,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class OpenRoute:
+    """Optimal open route from one vertex to another, without returning.
+
+    ``status`` is ``complete`` when ``finish`` is reachable and ``no_route``
+    otherwise. ``steps`` are directed transit steps in travel order: the trip
+    starts at ``start`` and stops at ``finish``, so the start node is never
+    visited again on purpose. ``distance_mm`` and ``duration_us`` are the
+    integer sums of those steps, mirroring :class:`Totals`.
+    """
+
+    status: SolveStatus
+    steps: tuple[SolutionStep, ...]
+    distance_mm: int
+    duration_us: int
+
+    @property
+    def distance_m(self) -> float:
+        return self.distance_mm / 1000.0
+
+    @property
+    def duration_s(self) -> float:
+        return self.duration_us / 1_000_000.0
+
+
+_RouteKey = tuple[NodeId, TurnState]
+
+
+@dataclass(frozen=True, slots=True)
+class _RouteLabel:
+    """Best known label of one ``(node, turn_state)`` during an open search."""
+
+    duration_us: int
+    distance_mm: int
+    previous: _RouteKey | None
+    edge: EdgeKey | None
+
+
+def _resolve_vertex(graph: RoadGraph, ref: VertexRef, *, role: str) -> NodeId:
+    """Resolve a start/finish vertex reference into its network node."""
+    try:
+        parsed = ref if isinstance(ref, VertexRef) else VertexRef(*ref)
+    except (TypeError, ValueError) as error:
+        raise InvalidSolverInputError(f"invalid {role} {ref!r}") from error
+    if (
+        isinstance(parsed.way_id, bool)
+        or not isinstance(parsed.way_id, int)
+        or isinstance(parsed.vertex_index, bool)
+        or not isinstance(parsed.vertex_index, int)
+    ):
+        raise InvalidSolverInputError(f"{role} {parsed!r} must use integer fields")
+    try:
+        way = graph.get_way(parsed.way_id)
+    except UnknownWayError as error:
+        raise InvalidSolverInputError(
+            f"{role} way {parsed.way_id!r} is not present in the graph"
+        ) from error
+    if not 0 <= parsed.vertex_index < way.vertex_count:
+        raise InvalidSolverInputError(
+            f"{role} vertex {parsed.vertex_index!r} is outside way {parsed.way_id!r}"
+        )
+    return way.node_id(parsed.vertex_index)
+
+
+def _build_open_route(
+    graph: RoadGraph,
+    scenario: Scenario,
+    labels: dict[_RouteKey, _RouteLabel],
+    final_key: _RouteKey,
+) -> OpenRoute:
+    """Turn predecessor edges into published steps and integer totals."""
+    keys: list[EdgeKey] = []
+    cursor = final_key
+    while True:
+        label = labels[cursor]
+        if label.edge is None:
+            break
+        keys.append(label.edge)
+        if label.previous is None:  # pragma: no cover - internal invariant
+            raise SolutionVerificationError(
+                "route label has an edge but no predecessor", check="reconstruct"
+            )
+        cursor = label.previous
+    keys.reverse()
+
+    steps: list[SolutionStep] = []
+    distance_mm = 0
+    duration_us = 0
+    for key in keys:
+        cost = graph.edge_cost(key, TravelMode.TRANSIT, scenario)
+        step_mm = quantize_mm(cost.distance_m)
+        step_us = quantize_us(cost.duration_s)
+        steps.append(
+            SolutionStep(
+                mode=TravelMode.TRANSIT,
+                task_id=None,
+                ref=SpanRef(key.way_id, key.from_vertex, key.to_vertex),
+                distance_mm=step_mm,
+                duration_us=step_us,
+            )
+        )
+        distance_mm += step_mm
+        duration_us += step_us
+
+    final = labels[final_key]
+    if (duration_us, distance_mm) != (final.duration_us, final.distance_mm):
+        raise SolutionVerificationError(  # pragma: no cover - internal invariant
+            "reconstructed route disagrees with the search label", check="cost"
+        )
+    return OpenRoute(
+        status=SolveStatus.COMPLETE,
+        steps=tuple(steps),
+        distance_mm=distance_mm,
+        duration_us=duration_us,
+    )
+
+
+def solve_open_route(
+    graph: RoadGraph,
+    scenario: Scenario,
+    start: VertexRef,
+    finish: VertexRef,
+    *,
+    limits: SolveLimits = SolveLimits(),
+) -> OpenRoute:
+    """Return the minimum-transit-time route from ``start`` to ``finish``.
+
+    The trip is open: it stops at ``finish`` and never returns to ``start``.
+    Every transition reuses :meth:`RoadGraph.allowed_next`, so node and via-way
+    turn restrictions, their progress and the start convention are honoured
+    exactly as in the cleaning solver.
+
+    ``StateLimitExceeded`` and ``InconclusiveSearchError`` are deliberately not
+    translated into ``no_route``: neither proves that ``finish`` is
+    unreachable. The objective is lexicographic ``(duration, distance)`` so a
+    tie in travel time is broken by fewer metres and stays deterministic.
+    """
+    if not isinstance(limits, SolveLimits):
+        raise InvalidSolverInputError(f"limits must be SolveLimits, got {limits!r}")
+    if not _edges_match(graph, scenario):
+        raise InvalidSolverInputError(
+            "graph and scenario are incompatible: scenario.edges is not graph.edges"
+        )
+    _validate_speeds(scenario)
+    start_node = _resolve_vertex(graph, start, role="start")
+    finish_node = _resolve_vertex(graph, finish, role="finish")
+
+    if start_node == finish_node:
+        return OpenRoute(
+            status=SolveStatus.COMPLETE,
+            steps=(),
+            distance_mm=0,
+            duration_us=0,
+        )
+
+    start_key: _RouteKey = (start_node, TurnState())
+    labels: dict[_RouteKey, _RouteLabel] = {
+        start_key: _RouteLabel(0, 0, None, None),
+    }
+    if len(labels) > limits.max_states:
+        raise StateLimitExceeded(limit=limits.max_states)
+
+    heap: list[tuple[int, int, int, _RouteKey]] = []
+    sequence = count()
+    heapq.heappush(heap, (0, 0, next(sequence), start_key))
+
+    while heap:
+        duration_us, distance_mm, _, key = heapq.heappop(heap)
+        label = labels.get(key)
+        if label is None or (label.duration_us, label.distance_mm) != (
+            duration_us,
+            distance_mm,
+        ):
+            continue
+        node, state = key
+        if node == finish_node:
+            return _build_open_route(graph, scenario, labels, key)
+
+        for item in _allowed(graph, node, state, scenario):
+            cost = graph.edge_cost(item.edge.key, TravelMode.TRANSIT, scenario)
+            step_mm = quantize_mm(cost.distance_m)
+            step_us = quantize_us(cost.duration_s)
+            next_key: _RouteKey = (item.edge.to_node, item.state)
+            next_duration = duration_us + step_us
+            next_distance = distance_mm + step_mm
+            existing = labels.get(next_key)
+            if existing is not None and (
+                existing.duration_us,
+                existing.distance_mm,
+            ) <= (next_duration, next_distance):
+                continue
+            labels[next_key] = _RouteLabel(
+                next_duration, next_distance, key, item.edge.key
+            )
+            heapq.heappush(
+                heap, (next_duration, next_distance, next(sequence), next_key)
+            )
+            if len(labels) > limits.max_states:
+                raise StateLimitExceeded(limit=limits.max_states)
+
+    return OpenRoute(
+        status=SolveStatus.NO_ROUTE,
+        steps=(),
+        distance_mm=0,
+        duration_us=0,
     )
 
 
@@ -895,11 +1190,17 @@ def verify_solution(
     every step from the graph, checks the mode/task contract, validates the
     whole chain with :meth:`RoadGraph.validate_path`, and recomputes the
     integer totals and the lexicographic cost. It proves consistency, not
-    optimality.
+    optimality. For NO_ROUTE it checks structure only. Use verify_no_route
+    to independently repeat the exact search.
     """
     if not isinstance(result, ExactResult):
         raise SolutionVerificationError(
             f"unexpected result type {type(result)!r}", check="result"
+        )
+    if not _edges_match(graph, scenario):
+        raise SolutionVerificationError(
+            "graph and scenario are incompatible: scenario.edges is not graph.edges",
+            check="scenario",
         )
     try:
         depot_node = _resolve_depot(graph, depot)
@@ -937,3 +1238,107 @@ def verify_solution(
             f"unknown solve status {result.status!r}", check="status"
         )
     _verify_complete(graph, scenario, depot_node, by_id, result)
+
+
+def verify_no_route(
+    graph: RoadGraph,
+    scenario: Scenario,
+    depot: VertexRef,
+    tasks: Sequence[Task],
+    result: ExactResult,
+    *,
+    limits: SolveLimits = SolveLimits(),
+) -> None:
+    """Confirm a no-route claim by repeating exact search under the given limits."""
+    if result.status is not SolveStatus.NO_ROUTE:
+        raise SolutionVerificationError("expected a no_route claim", check="status")
+    verify_solution(graph, scenario, depot, tasks, result)
+    if solve_exact(graph, scenario, depot, tasks, limits=limits).status is not SolveStatus.NO_ROUTE:
+        raise SolutionVerificationError("a complete route exists", check="no_route")
+
+
+def verify_no_route_binding(
+    graph: RoadGraph,
+    scenario: Scenario,
+    depot: VertexRef,
+    tasks: Sequence[Task],
+    result: ExactResult,
+) -> None:
+    """Reject a ``no_route`` result that was not produced for these inputs.
+
+    This is an in-memory provenance check: it compares the snapshot recorded by
+    :func:`solve_exact` against the supplied inputs and never repeats the
+    search, so it cannot issue a second solver call. Non-``no_route`` results
+    are accepted unchanged. A ``no_route`` result must also report the same
+    search budget as its binding; a missing or altered budget is rejected.
+    """
+    if not isinstance(result, ExactResult):
+        raise SolutionVerificationError(
+            f"unexpected result type {type(result)!r}", check="result"
+        )
+    if result.status is not SolveStatus.NO_ROUTE:
+        return
+    binding = result.no_route_binding
+    if binding is None:
+        raise SolutionVerificationError(
+            "no_route result is not bound to its solver inputs",
+            check="no_route_binding",
+        )
+    # The binding is the provenance of the original search, so its budget is
+    # authoritative. A result that reports a different budget, or hides a known
+    # one, contradicts the proof and must not be serialised.
+    if result.limits is None:
+        raise SolutionVerificationError(
+            "no_route budget is missing although the binding records one",
+            check="no_route_binding",
+        )
+    if result.limits != binding.limits:
+        raise SolutionVerificationError(
+            "no_route budget differs from the binding of the original search",
+            check="no_route_binding",
+        )
+    if binding.edges is not graph.edges:
+        raise SolutionVerificationError(
+            "no_route result was produced for a different graph edge table",
+            check="no_route_binding",
+        )
+    if binding.strict_restrictions != graph.strict_restrictions:
+        raise SolutionVerificationError(
+            "no_route restriction mode differs from the graph",
+            check="no_route_binding",
+        )
+    if (binding.service_speed_kmh, binding.transit_speed_kmh) != (
+        scenario.service_speed_kmh,
+        scenario.transit_speed_kmh,
+    ):
+        raise SolutionVerificationError(
+            "no_route speeds differ from the scenario",
+            check="no_route_binding",
+        )
+    if dict(binding.overrides) != dict(scenario.overrides):
+        raise SolutionVerificationError(
+            "no_route edge overrides differ from the scenario",
+            check="no_route_binding",
+        )
+    try:
+        normalized_depot = depot if isinstance(depot, VertexRef) else VertexRef(*depot)
+    except (TypeError, ValueError) as error:
+        raise SolutionVerificationError(
+            f"invalid depot: {error}", check="no_route_binding"
+        ) from error
+    if binding.depot != normalized_depot:
+        raise SolutionVerificationError(
+            "no_route depot differs from the supplied depot",
+            check="no_route_binding",
+        )
+    task_items = tuple(tasks)
+    for task in task_items:
+        if not isinstance(task, Task):
+            raise SolutionVerificationError(
+                f"unexpected task value {task!r}", check="no_route_binding"
+            )
+    if frozenset(task_items) != binding.tasks:
+        raise SolutionVerificationError(
+            "no_route task set differs from the solver inputs",
+            check="no_route_binding",
+        )

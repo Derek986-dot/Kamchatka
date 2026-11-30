@@ -17,6 +17,13 @@ Several restrictions can overlap. Every applicable ``no_*`` blocks, every
 applicable ``only_*`` narrows the allowed set by intersection, and a blocked
 edge stays blocked even if an ``only_*`` rule would allow it.
 
+Strict mode raises for a relation whose applicability is unproven. The error
+is localized to the known via node or to the known from-way/via-way entry
+nodes. If no entry can be located, it is still scoped to the relation's
+from-way when that way is known; without even a from-way, strict mode fails
+closed for every non-start traversal. ``TurnState()`` without an incoming edge
+keeps the normal start contract.
+
 The engine is built once per map snapshot. It never scans the whole map while
 answering a neighbour query: only the sorted local index of the current node is
 consulted.
@@ -129,6 +136,23 @@ class _Blocker:
         return self.way_id is not None and self.way_id == edge.way_id
 
 
+@dataclass(frozen=True, slots=True)
+class _OnlyAllow:
+    """Union of the continuations one ``only_*`` relation permits here.
+
+    ``ways`` covers a completed alternative that leaves on the to-way;
+    ``keys`` covers a still open via alternative that must keep moving along
+    the via line. An edge satisfies the relation when it matches either part,
+    so alternatives of one relation no longer block each other.
+    """
+
+    ways: frozenset[int] = frozenset()
+    keys: frozenset[EdgeKey] = frozenset()
+
+    def allows(self, edge: Edge) -> bool:
+        return edge.way_id in self.ways or edge.key in self.keys
+
+
 def _kind_from_name(name: str | None) -> RestrictionKind | None:
     if name is None:
         return None
@@ -179,34 +203,67 @@ class TurnRules:
                 unproven.append(self._unproven_from(restriction, kind))
                 continue
             if restriction.from_way_id is None or restriction.to_way_id is None:
+                via_node = restriction.via_node_id
                 unproven.append(
                     _Unproven(
                         relation_id=restriction.relation_id,
                         from_way_id=restriction.from_way_id,
-                        via_node_id=None,
-                        entry_nodes=frozenset(),
+                        # Keep an existing via node so strict mode stays local
+                        # instead of falling back to a graph-wide failure.
+                        via_node_id=via_node if via_node in data.nodes else None,
+                        entry_nodes=self._via_entry_nodes(
+                            restriction.from_way_id,
+                            restriction.via_way_id,
+                        ),
                         reason="missing from or to way",
                     )
                 )
                 continue
             if restriction.via_way_id is not None:
                 compiled = self._compile_via(restriction, kind, diagnostics)
-                if compiled:
-                    via_rules.extend(compiled)
-                    via_info[restriction.relation_id] = _ViaInfo(
-                        kind=kind,
-                        to_way_id=restriction.to_way_id,
-                    )
-                else:
+                via_rules.extend(compiled)
+                via_info[restriction.relation_id] = _ViaInfo(
+                    kind=kind,
+                    to_way_id=restriction.to_way_id,
+                )
+                entry_nodes = self._via_entry_nodes(
+                    restriction.from_way_id,
+                    restriction.via_way_id,
+                )
+                if not compiled:
                     unproven.append(
                         _Unproven(
                             relation_id=restriction.relation_id,
                             from_way_id=restriction.from_way_id,
                             via_node_id=None,
-                            entry_nodes=frozenset(),
+                            entry_nodes=entry_nodes,
                             reason="via way cannot be compiled into directed edges",
                         )
                     )
+                else:
+                    # Compilation is per approach: one working entry must not
+                    # hide another entry that has no directed via-to sequence.
+                    resolved = {rule.entry_node for rule in compiled}
+                    for entry in sorted(entry_nodes - resolved, key=_node_sort_key):
+                        diagnostics.append(
+                            _diagnostic(
+                                restriction.relation_id,
+                                f"via way entry at {entry!r} has no directed "
+                                "sequence onto the to-way",
+                            )
+                        )
+                        unproven.append(
+                            _Unproven(
+                                relation_id=restriction.relation_id,
+                                from_way_id=restriction.from_way_id,
+                                via_node_id=None,
+                                entry_nodes=frozenset({entry}),
+                                reason=(
+                                    "via way entry has no directed sequence "
+                                    "onto the to-way"
+                                ),
+                            )
+                        )
                 continue
             if restriction.via_node_id is None:
                 unproven.append(
@@ -250,6 +307,39 @@ class TurnRules:
                     to_way_id=restriction.to_way_id,
                     node_id=node,
                     reverse_only=reverse_only,
+                )
+            )
+
+        # Distinct directed via sequences from one entry to the to-way cannot be
+        # chosen between. The map does not disambiguate them, so the approach is
+        # ambiguous: strict mode must not claim it proved the restriction, while
+        # lenient mode keeps the union of the alternatives (see _only_constraints).
+        sequences: dict[tuple[int, int, NodeId], set[tuple[EdgeKey, ...]]] = {}
+        for rule in via_rules:
+            key = (rule.relation_id, rule.from_way_id, rule.entry_node)
+            sequences.setdefault(key, set()).add(rule.sequence)
+        from_ways = {rule.relation_id: rule.from_way_id for rule in via_rules}
+        ambiguous: dict[int, set[NodeId]] = {}
+        for (relation_id, _from_way, entry_node), found in sorted(
+            sequences.items(), key=lambda item: (item[0][0], str(item[0][2]))
+        ):
+            if len(found) < 2:
+                continue
+            ambiguous.setdefault(relation_id, set()).add(entry_node)
+            diagnostics.append(
+                _diagnostic(
+                    relation_id,
+                    f"via way alternatives entering at {entry_node!r} are ambiguous",
+                )
+            )
+        for relation_id, entry_nodes in sorted(ambiguous.items()):
+            unproven.append(
+                _Unproven(
+                    relation_id=relation_id,
+                    from_way_id=from_ways[relation_id],
+                    via_node_id=None,
+                    entry_nodes=frozenset(entry_nodes),
+                    reason="ambiguous via way alternatives for one approach",
                 )
             )
 
@@ -298,14 +388,15 @@ class TurnRules:
         if self._strict and incoming is not None:
             self._check_strict(node_id, incoming)
 
-        blockers, only_ways = self._applicable(node_id, state)
+        blockers = self._blockers(node_id, state)
+        constraints = self._only_constraints(node_id, state)
         result: list[AllowedNext] = []
         for edge in self._outgoing.get(node_id, ()):
             if not edge.traversable:
                 continue
             if scenario.is_closed(edge.key):
                 continue
-            if only_ways is not None and edge.way_id not in only_ways:
+            if any(not allow.allows(edge) for allow in constraints.values()):
                 continue
             if any(blocker.blocks(edge) for blocker in blockers):
                 continue
@@ -322,15 +413,97 @@ class TurnRules:
         edge = self._data.edges.get(edge_key)
         if edge is None:
             return None
-        blockers, only_ways = self._applicable(node_id, state)
+        blockers = self._blockers(node_id, state)
         for blocker in blockers:
             if blocker.blocks(edge):
                 return blocker.relation_id
-        if only_ways is not None and edge.way_id not in only_ways:
-            return min(rel for rel, _ in self._only_rules(node_id, state))
-        return None
+        rejected = [
+            relation_id
+            for relation_id, allow in self._only_constraints(node_id, state).items()
+            if not allow.allows(edge)
+        ]
+        return min(rejected, default=None)
 
     # --------------------------------------------------------------- internals
+
+    def _blockers(
+        self, node_id: NodeId, state: TurnState
+    ) -> tuple[_Blocker, ...]:
+        """Applicable ``no_*`` continuations that must be excluded."""
+        blockers: list[_Blocker] = []
+        incoming = self._incoming_edge(state)
+        if incoming is not None and incoming.to_node == node_id:
+            for rule in self._node_rules.get(node_id, ()):
+                if rule.from_way_id != incoming.way_id:
+                    continue
+                if rule.kind is RestrictionKind.NO:
+                    blockers.append(
+                        _Blocker(
+                            relation_id=rule.relation_id,
+                            exact_key=(
+                                opposite_key(incoming.key)
+                                if rule.reverse_only
+                                else None
+                            ),
+                            way_id=None if rule.reverse_only else rule.to_way_id,
+                        )
+                    )
+        for item in state.progress:
+            if item.remaining or item.exit_node != node_id:
+                continue
+            info = self._via_info.get(item.relation_id)
+            if info is None or info.kind is not RestrictionKind.NO:
+                continue
+            blockers.append(
+                _Blocker(
+                    relation_id=item.relation_id,
+                    exact_key=None,
+                    way_id=info.to_way_id,
+                )
+            )
+        return tuple(sorted(blockers, key=lambda item: item.relation_id))
+
+    def _only_constraints(
+        self, node_id: NodeId, state: TurnState
+    ) -> dict[int, _OnlyAllow]:
+        """Per-relation union of every ``only_*`` continuation allowed here.
+
+        A completed alternative contributes its to-way; an unfinished via
+        alternative contributes the next via edge. Alternatives of one relation
+        are unioned, while independent relations are intersected by the caller.
+        """
+        ways: dict[int, set[int]] = {}
+        keys: dict[int, set[EdgeKey]] = {}
+        incoming = self._incoming_edge(state)
+        if incoming is not None and incoming.to_node == node_id:
+            for rule in self._node_rules.get(node_id, ()):
+                if rule.kind is not RestrictionKind.ONLY:
+                    continue
+                if rule.from_way_id != incoming.way_id:
+                    continue
+                ways.setdefault(rule.relation_id, set()).add(rule.to_way_id)
+            for rule in self._via_by_entry.get(node_id, ()):
+                if rule.from_way_id != incoming.way_id:
+                    continue
+                if self._via_info[rule.relation_id].kind is not RestrictionKind.ONLY:
+                    continue
+                keys.setdefault(rule.relation_id, set()).add(rule.sequence[0])
+        for item in state.progress:
+            info = self._via_info.get(item.relation_id)
+            if info is None or info.kind is not RestrictionKind.ONLY:
+                continue
+            if item.remaining:
+                keys.setdefault(item.relation_id, set()).add(item.remaining[0])
+            elif item.exit_node == node_id:
+                ways.setdefault(item.relation_id, set()).add(info.to_way_id)
+        relations = set(ways) | set(keys)
+        return {
+            relation_id: _OnlyAllow(
+                ways=frozenset(ways.get(relation_id, ())),
+                keys=frozenset(keys.get(relation_id, ())),
+            )
+            for relation_id in relations
+        }
 
     def _incoming_edge(self, state: TurnState) -> Edge | None:
         if state.incoming is None:
@@ -363,74 +536,6 @@ class TurnRules:
         ordered = tuple(sorted(unique, key=_ViaProgress.sort_key))
         return TurnState(incoming=edge.key, progress=ordered)
 
-    def _applicable(
-        self,
-        node_id: NodeId,
-        state: TurnState,
-    ) -> tuple[tuple[_Blocker, ...], frozenset[int] | None]:
-        blockers: list[_Blocker] = []
-        only_ways: list[frozenset[int]] = []
-
-        incoming = self._incoming_edge(state)
-        if incoming is not None and incoming.to_node == node_id:
-            for rule in self._node_rules.get(node_id, ()):
-                if rule.from_way_id != incoming.way_id:
-                    continue
-                if rule.kind is RestrictionKind.NO:
-                    blockers.append(
-                        _Blocker(
-                            relation_id=rule.relation_id,
-                            exact_key=opposite_key(incoming.key) if rule.reverse_only else None,
-                            way_id=None if rule.reverse_only else rule.to_way_id,
-                        )
-                    )
-                else:
-                    only_ways.append(frozenset((rule.to_way_id,)))
-
-        for item in state.progress:
-            if item.remaining or item.exit_node != node_id:
-                continue
-            info = self._via_info.get(item.relation_id)
-            if info is None:
-                continue
-            if info.kind is RestrictionKind.NO:
-                blockers.append(
-                    _Blocker(
-                        relation_id=item.relation_id,
-                        exact_key=None,
-                        way_id=info.to_way_id,
-                    )
-                )
-            else:
-                only_ways.append(frozenset((info.to_way_id,)))
-
-        ordered = tuple(sorted(blockers, key=lambda item: item.relation_id))
-        if not only_ways:
-            return ordered, None
-        intersection = frozenset.intersection(*only_ways)
-        return ordered, intersection
-
-    def _only_rules(
-        self,
-        node_id: NodeId,
-        state: TurnState,
-    ) -> tuple[tuple[int, frozenset[int]], ...]:
-        """Applicable ``only_*`` rules as ``(relation_id, ways)`` pairs."""
-        rules: list[tuple[int, frozenset[int]]] = []
-        incoming = self._incoming_edge(state)
-        if incoming is not None and incoming.to_node == node_id:
-            for rule in self._node_rules.get(node_id, ()):
-                if rule.from_way_id != incoming.way_id:
-                    continue
-                if rule.kind is RestrictionKind.ONLY:
-                    rules.append((rule.relation_id, frozenset((rule.to_way_id,))))
-        for item in state.progress:
-            if item.remaining or item.exit_node != node_id:
-                continue
-            info = self._via_info.get(item.relation_id)
-            if info is not None and info.kind is RestrictionKind.ONLY:
-                rules.append((item.relation_id, frozenset((info.to_way_id,))))
-        return tuple(sorted(rules, key=lambda item: item[0]))
 
     def _compile_via(
         self,
@@ -463,7 +568,15 @@ class TurnRules:
         via_nodes = via_way.node_ids
         via_set = set(via_nodes)
         entry_nodes = sorted(from_nodes & via_set, key=_node_sort_key)
-        exit_nodes = sorted(to_nodes & via_set, key=_node_sort_key)
+        # A via sequence only counts as an alternative when the vehicle can
+        # actually leave the via line onto the to-way. A shared node with no
+        # directed, traversable to-way edge is not a usable exit, so it must not
+        # create a phantom alternative (and a false ambiguity).
+        exit_nodes = [
+            node
+            for node in sorted(to_nodes & via_set, key=_node_sort_key)
+            if self._has_to_way_exit(node, to_way.way_id)
+        ]
 
         rules: list[_ViaRule] = []
         for entry in entry_nodes:
@@ -520,22 +633,40 @@ class TurnRules:
                         )
         return tuple(rules)
 
+    def _has_to_way_exit(self, node_id: NodeId, to_way_id: int) -> bool:
+        """Whether the to-way has a directed, traversable edge leaving ``node_id``.
+
+        Scenario closures are deliberately ignored: this is a static property of
+        the map snapshot, not of a particular run.
+        """
+        return any(
+            edge.way_id == to_way_id and edge.traversable
+            for edge in self._outgoing.get(node_id, ())
+        )
+
+    def _via_entry_nodes(
+        self,
+        from_way_id: int | None,
+        via_way_id: int | None,
+    ) -> frozenset[NodeId]:
+        """Shared nodes of the from-way and via-way, even if they cannot compile."""
+        if from_way_id is None or via_way_id is None:
+            return frozenset()
+        from_way = self._data.ways.get(from_way_id)
+        via_way = self._data.ways.get(via_way_id)
+        if from_way is None or via_way is None:
+            return frozenset()
+        return frozenset(set(from_way.node_ids) & set(via_way.node_ids))
+
     def _unproven_from(
         self,
         restriction: Restriction,
         kind: RestrictionKind | None,
     ) -> _Unproven:
-        entry_nodes: frozenset[NodeId] = frozenset()
-        if (
-            restriction.from_way_id is not None
-            and restriction.via_way_id is not None
-        ):
-            from_way = self._data.ways.get(restriction.from_way_id)
-            via_way = self._data.ways.get(restriction.via_way_id)
-            if from_way is not None and via_way is not None:
-                entry_nodes = frozenset(
-                    set(from_way.node_ids) & set(via_way.node_ids)
-                )
+        entry_nodes = self._via_entry_nodes(
+            restriction.from_way_id,
+            restriction.via_way_id,
+        )
         reason = restriction.reason
         if not reason:
             reason = (
@@ -553,17 +684,43 @@ class TurnRules:
 
     def _check_strict(self, node_id: NodeId, incoming: Edge) -> None:
         for item in self._unproven:
-            if item.from_way_id is None or item.from_way_id != incoming.way_id:
+            if item.via_node_id is not None:
+                if (
+                    item.from_way_id is not None
+                    and item.from_way_id != incoming.way_id
+                ):
+                    continue
+                if item.via_node_id == node_id:
+                    raise UnsupportedRestrictionError(
+                        relation_id=item.relation_id,
+                        reason=item.reason,
+                        detail=f"approach at node {node_id!r}",
+                    )
                 continue
-            if item.via_node_id is not None and item.via_node_id == node_id:
-                raise UnsupportedRestrictionError(
-                    relation_id=item.relation_id,
-                    reason=item.reason,
-                    detail=f"approach at node {node_id!r}",
-                )
-            if node_id in item.entry_nodes:
-                raise UnsupportedRestrictionError(
-                    relation_id=item.relation_id,
-                    reason=item.reason,
-                    detail=f"via way entry at node {node_id!r}",
-                )
+            if item.entry_nodes:
+                if (
+                    item.from_way_id is not None
+                    and item.from_way_id != incoming.way_id
+                ):
+                    continue
+                if node_id in item.entry_nodes:
+                    raise UnsupportedRestrictionError(
+                        relation_id=item.relation_id,
+                        reason=item.reason,
+                        detail=f"via way entry at node {node_id!r}",
+                    )
+                continue
+            # No via node or entry can anchor this relation. Fail closed for
+            # every approach of its from-way; only a fully unknown from-way
+            # widens the failure to every non-start traversal. The start state
+            # without an incoming edge is handled before this call.
+            if (
+                item.from_way_id is not None
+                and item.from_way_id != incoming.way_id
+            ):
+                continue
+            raise UnsupportedRestrictionError(
+                relation_id=item.relation_id,
+                reason=item.reason,
+                detail=f"unlocalized approach at node {node_id!r}",
+            )

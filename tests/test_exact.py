@@ -10,6 +10,7 @@ from routing_factories import MapBuilder
 from solver_factories import (
     depot_of,
     qmm_edge,
+    qmm_span,
     qus_edge,
     service_index,
     service_order,
@@ -39,6 +40,7 @@ from kamchatka.exact import (
     quantize_mm,
     quantize_us,
     solve_exact,
+    verify_no_route_binding,
     verify_solution,
 )
 from kamchatka.graph import RoadGraph
@@ -480,6 +482,27 @@ def test_strict_diagnostics_are_not_no_route() -> None:
     verify_solution(lenient, speeds(lenient), depot, tasks, result)
 
 
+def test_strict_uncompilable_via_way_is_not_no_route() -> None:
+    """An uncompilable via-way must surface as inconclusive, never as no_route."""
+    data = (
+        via_builder()
+        .restriction(31, "no_left_turn", from_way=1, to_way=999, via_way=2)
+        .build()
+    )
+    strict = RoadGraph(data, strict_restrictions=True)
+    lenient = RoadGraph(data)
+    depot = depot_of(strict, 1, 0)
+    tasks = [task("t", 3, 0, 1)]
+
+    with pytest.raises(InconclusiveSearchError) as captured:
+        solve_exact(strict, speeds(strict), depot, tasks)
+    assert captured.value.relation_id == 31
+
+    result = solve_exact(lenient, speeds(lenient), depot, tasks)
+    assert result.status is SolveStatus.COMPLETE
+    verify_solution(lenient, speeds(lenient), depot, tasks, result)
+
+
 def diamond_graph(*, restricted: bool = True) -> RoadGraph:
     """A four-way loop ``D-A-B-E-D`` with an optional ``no_left_turn`` at ``A``."""
     d = (0.0, 0.0)
@@ -677,3 +700,479 @@ def test_quantization_rejects_negative_and_non_finite() -> None:
             quantize_mm(value)
         with pytest.raises(InvalidSolverInputError):
             quantize_us(value)
+
+
+def mismatched_graph(*, end_lon: float) -> RoadGraph:
+    """One two-vertex line on way 1, with a caller-chosen segment length."""
+    return RoadGraph(
+        MapBuilder()
+        .way(1, [(0.0, 0.0), (end_lon, 0.0)], osm_nodes=(1, 2))
+        .build()
+    )
+
+
+def _mismatched_pair() -> tuple[RoadGraph, RoadGraph]:
+    """Two graphs with identical directed keys but different geometry."""
+    return mismatched_graph(end_lon=0.001), mismatched_graph(end_lon=0.0012)
+
+
+def test_foreign_graphs_share_keys_but_not_edge_lengths() -> None:
+    short, long = _mismatched_pair()
+    key = EdgeKey(1, 0, 1)
+
+    assert set(short.edges) == set(long.edges)
+    assert key in short.edges and key in long.edges
+    assert short.get_edge(key).length_m != long.get_edge(key).length_m
+
+    # A scenario points at its own graph's edge table, and object equality
+    # cannot see the difference because ``edges`` is excluded from it.
+    assert speeds(short).edges is short.edges
+    assert speeds(long).edges is long.edges
+    assert speeds(short) == speeds(long)
+
+
+def test_solve_exact_rejects_a_foreign_scenario() -> None:
+    short, long = _mismatched_pair()
+    depot = depot_of(short, 1, 0)
+    foreign = speeds(long)
+
+    with pytest.raises(InvalidSolverInputError) as excinfo:
+        solve_exact(short, foreign, depot, [task("t", 1, 0, 1)])
+    assert "incompatible" in str(excinfo.value)
+
+    # The check runs before the empty-task early return.
+    with pytest.raises(InvalidSolverInputError):
+        solve_exact(short, foreign, depot, [])
+
+
+def test_verify_solution_rejects_a_foreign_graph_for_a_complete_trip() -> None:
+    short, long = _mismatched_pair()
+    depot = depot_of(long, 1, 0)
+    tasks = [task("t", 1, 0, 1)]
+    scenario = speeds(long)
+
+    result = solve_exact(long, scenario, depot, tasks)
+    assert result.status is SolveStatus.COMPLETE
+    verify_solution(long, scenario, depot, tasks, result)
+
+    service = next(
+        step for step in result.steps if step.mode is TravelMode.SERVICE
+    )
+    long_length = qmm_span(long, scenario, 1, 0, 1, TravelMode.SERVICE)
+    short_length = qmm_span(short, speeds(short), 1, 0, 1, TravelMode.SERVICE)
+    assert short_length != long_length
+    assert service.distance_mm == long_length
+
+    with pytest.raises(SolutionVerificationError) as excinfo:
+        verify_solution(short, scenario, depot, tasks, result)
+    assert excinfo.value.check == "scenario"
+
+
+def test_verify_solution_rejects_a_foreign_scenario_before_no_route_return() -> None:
+    short, long = _mismatched_pair()
+    depot = depot_of(long, 1, 0)
+    tasks = [task("t", 1, 0, 1)]
+    # Closing the return edge leaves no way back to the depot, so the solver
+    # proves a genuine no_route on its own graph.
+    scenario = long.with_override(
+        speeds(long), EdgeKey(1, 1, 0), EdgePatch(closed=True)
+    )
+    assert scenario.edges is long.edges
+
+    result = solve_exact(long, scenario, depot, tasks)
+    assert result.status is SolveStatus.NO_ROUTE
+
+    with pytest.raises(SolutionVerificationError) as excinfo:
+        verify_solution(short, scenario, depot, tasks, result)
+    assert excinfo.value.check == "scenario"
+
+
+def test_each_graph_solves_and_verifies_with_its_own_scenario() -> None:
+    short, long = _mismatched_pair()
+    tasks = [task("t", 1, 0, 1)]
+
+    for graph in (short, long):
+        scenario = speeds(graph)
+        depot = depot_of(graph, 1, 0)
+        result = solve_exact(graph, scenario, depot, tasks)
+        assert result.status is SolveStatus.COMPLETE
+        verify_solution(graph, scenario, depot, tasks, result)
+        service = next(
+            step for step in result.steps if step.mode is TravelMode.SERVICE
+        )
+        assert service.distance_mm == qmm_span(
+            graph, scenario, 1, 0, 1, TravelMode.SERVICE
+        )
+
+    # A scenario with a per-edge speed override for its own graph is accepted.
+    fast = short.with_override(
+        speeds(short), EdgeKey(1, 0, 1), EdgePatch(service_speed_kmh=9.0)
+    )
+    assert fast.edges is short.edges
+    depot = depot_of(short, 1, 0)
+    result = solve_exact(short, fast, depot, tasks)
+    assert result.status is SolveStatus.COMPLETE
+    verify_solution(short, fast, depot, tasks, result)
+
+
+def test_strict_ambiguous_only_via_is_inconclusive() -> None:
+    """An ambiguous ``only_*`` via entry makes the strict search inconclusive.
+
+    Relation 200 compiles into two via sequences for the same directed entry
+    ``(way 1, node 2)``: finish at node 3 or continue to node 4. Strict mode
+    cannot prove the restriction, so the search must stop with
+    :class:`InconclusiveSearchError` instead of returning ``no_route`` or a
+    spurious ``complete`` trip.
+    """
+    data = (
+        MapBuilder()
+        .way(1, [(0.0, 0.0), (0.001, 0.0)], osm_nodes=(1, 2))
+        .way(
+            2,
+            [(0.001, 0.0), (0.002, 0.0), (0.003, 0.0)],
+            osm_nodes=(2, 3, 4),
+        )
+        .way(
+            3,
+            [(0.002, 0.0), (0.002, 0.001), (0.003, 0.0)],
+            osm_nodes=(3, 5, 4),
+        )
+        .restriction(200, "only_straight_on", from_way=1, to_way=3, via_way=2)
+        .build()
+    )
+    strict = RoadGraph(data, strict_restrictions=True)
+    depot = depot_of(strict, 1, 0)
+    tasks = [task("t", 3, 0, 1)]
+
+    with pytest.raises(InconclusiveSearchError) as captured:
+        solve_exact(strict, speeds(strict), depot, tasks)
+    assert captured.value.relation_id == 200
+
+
+def test_strict_partial_via_entry_is_inconclusive() -> None:
+    """A partially compiled via-way stops the strict search at the bad entry.
+
+    Entry at node 2 compiles, but the one-way via line cannot be driven
+    backwards from the entry at node 4. Serving the ``way 1`` span ``5 -> 4``
+    reaches that unresolved entry, so the search must report
+    :class:`InconclusiveSearchError` for relation 300 instead of ``no_route`` or
+    a spurious ``complete`` trip.
+    """
+    data = (
+        MapBuilder()
+        .way(
+            1,
+            [(0.001, 0.0), (0.001, 0.001), (0.003, 0.0)],
+            osm_nodes=(2, 5, 4),
+        )
+        .way(
+            2,
+            [(0.001, 0.0), (0.002, 0.0), (0.003, 0.0)],
+            osm_nodes=(2, 3, 4),
+            direction=Direction.FORWARD,
+        )
+        .way(3, [(0.002, 0.0), (0.002, 0.001)], osm_nodes=(3, 6))
+        .way(4, [(0.004, 0.0), (0.003, 0.0)], osm_nodes=(7, 4))
+        .restriction(300, "only_straight_on", from_way=1, to_way=3, via_way=2)
+        .build()
+    )
+    strict = RoadGraph(data, strict_restrictions=True)
+    depot = depot_of(strict, 1, 1)
+    tasks = [task("t", 1, 1, 2)]
+
+    with pytest.raises(InconclusiveSearchError) as captured:
+        solve_exact(strict, speeds(strict), depot, tasks)
+    assert captured.value.relation_id == 300
+
+
+# ------------------------------------------------------- no_route provenance
+
+
+def _closed_line_no_route(
+    limits: SolveLimits | None = None,
+) -> tuple[RoadGraph, Scenario, VertexRef, list[Task], ExactResult]:
+    """A two-vertex line whose only edge is closed: a provable no_route."""
+    if limits is None:
+        limits = SolveLimits()
+    graph = RoadGraph(
+        MapBuilder()
+        .way(1, [(0.0, 0.0), (0.001, 0.0)], osm_nodes=(1, 2))
+        .build()
+    )
+    closed = graph.with_override(
+        speeds(graph), EdgeKey(1, 0, 1), EdgePatch(closed=True)
+    )
+    depot = depot_of(graph, 1, 0)
+    tasks = [task("t", 1, 0, 1)]
+    result = solve_exact(graph, closed, depot, tasks, limits=limits)
+    assert result.status is SolveStatus.NO_ROUTE
+    return graph, closed, depot, tasks, result
+
+
+def _assert_binding_rejected(
+    graph: RoadGraph,
+    scenario: Scenario,
+    depot: VertexRef,
+    tasks: Sequence[Task],
+    result: ExactResult,
+) -> None:
+    with pytest.raises(SolutionVerificationError) as excinfo:
+        verify_no_route_binding(graph, scenario, depot, tasks, result)
+    assert excinfo.value.check == "no_route_binding"
+
+
+def test_no_route_early_branch_records_binding_with_limits() -> None:
+    """A provably unreachable task still snapshots the exact solver inputs."""
+    limits = SolveLimits(max_tasks=5, max_states=10_000)
+    graph, closed, depot, tasks, result = _closed_line_no_route(limits)
+
+    binding = result.no_route_binding
+    assert binding is not None
+    assert binding.edges is graph.edges
+    assert binding.strict_restrictions == graph.strict_restrictions
+    assert binding.service_speed_kmh == closed.service_speed_kmh
+    assert binding.transit_speed_kmh == closed.transit_speed_kmh
+    assert dict(binding.overrides) == dict(closed.overrides)
+    assert binding.depot == depot
+    assert binding.tasks == frozenset(tasks)
+    assert binding.limits == limits
+
+
+def test_no_route_queue_exhaustion_records_binding_with_limits() -> None:
+    """The queue-exhaustion branch also snapshots its inputs and limits."""
+    graph = RoadGraph(
+        MapBuilder()
+        .way(
+            1,
+            [(0.0, 0.0), (0.001, 0.0)],
+            direction=Direction.FORWARD,
+            osm_nodes=(1, 2),
+        )
+        .build()
+    )
+    scenario = speeds(graph)
+    depot = depot_of(graph, 1, 0)
+    tasks = [task("t", 1, 0, 1)]
+    limits = SolveLimits(max_tasks=8, max_states=5_000)
+
+    result = solve_exact(graph, scenario, depot, tasks, limits=limits)
+
+    assert result.status is SolveStatus.NO_ROUTE
+    binding = result.no_route_binding
+    assert binding is not None
+    assert binding.edges is graph.edges
+    assert binding.limits == limits
+    verify_no_route_binding(graph, scenario, depot, tasks, result)
+
+
+def test_verify_no_route_binding_accepts_equivalent_inputs() -> None:
+    graph, closed, depot, tasks, result = _closed_line_no_route()
+
+    verify_no_route_binding(graph, closed, depot, tasks, result)
+
+    # A distinct scenario object for the same graph carries the same inputs.
+    equivalent = graph.with_override(
+        speeds(graph), EdgeKey(1, 0, 1), EdgePatch(closed=True)
+    )
+    assert equivalent is not closed
+    verify_no_route_binding(graph, equivalent, depot, tasks, result)
+
+
+def test_verify_no_route_binding_rejects_a_missing_binding() -> None:
+    graph, closed, depot, tasks, result = _closed_line_no_route()
+
+    _assert_binding_rejected(
+        graph, closed, depot, tasks, replace(result, no_route_binding=None)
+    )
+
+
+def test_verify_no_route_binding_rejects_another_scenario() -> None:
+    graph, _closed, depot, tasks, result = _closed_line_no_route()
+
+    # The original scenario is open, so its overrides differ from the binding.
+    _assert_binding_rejected(graph, speeds(graph), depot, tasks, result)
+
+
+def test_verify_no_route_binding_rejects_other_speeds() -> None:
+    graph, _closed, depot, tasks, result = _closed_line_no_route()
+
+    slower_service = graph.with_override(
+        speeds(graph, service=9.0), EdgeKey(1, 0, 1), EdgePatch(closed=True)
+    )
+    _assert_binding_rejected(graph, slower_service, depot, tasks, result)
+
+    slower_transit = graph.with_override(
+        speeds(graph, transit=20.0), EdgeKey(1, 0, 1), EdgePatch(closed=True)
+    )
+    _assert_binding_rejected(graph, slower_transit, depot, tasks, result)
+
+
+def test_verify_no_route_binding_rejects_other_overrides() -> None:
+    graph, _, depot, tasks, result = _closed_line_no_route()
+
+    for patch in (
+        EdgePatch(closed=True, width_m=7.0),
+        EdgePatch(closed=True, service_speed_kmh=9.0),
+        EdgePatch(closed=True, transit_speed_kmh=11.0),
+    ):
+        other = graph.with_override(
+            speeds(graph), EdgeKey(1, 0, 1), patch
+        )
+        _assert_binding_rejected(graph, other, depot, tasks, result)
+
+
+def test_verify_no_route_binding_rejects_another_depot() -> None:
+    graph, closed, _, tasks, result = _closed_line_no_route()
+
+    _assert_binding_rejected(graph, closed, VertexRef(1, 1), tasks, result)
+
+
+def test_verify_no_route_binding_rejects_other_tasks() -> None:
+    graph, closed, depot, tasks, result = _closed_line_no_route()
+
+    # Another directed span, another priority, another id, and a changed set.
+    for other_tasks in (
+        [task("t", 1, 1, 0)],
+        [task("t", 1, 0, 1, priority=2)],
+        [task("u", 1, 0, 1)],
+        [*tasks, task("extra", 1, 0, 1)],
+        [],
+    ):
+        _assert_binding_rejected(graph, closed, depot, other_tasks, result)
+
+
+def test_verify_no_route_binding_rejects_a_twin_graph() -> None:
+    graph, _, depot, tasks, result = _closed_line_no_route()
+
+    twin = RoadGraph(
+        MapBuilder()
+        .way(1, [(0.0, 0.0), (0.001, 0.0)], osm_nodes=(1, 2))
+        .build()
+    )
+    twin_closed = twin.with_override(
+        speeds(twin), EdgeKey(1, 0, 1), EdgePatch(closed=True)
+    )
+    assert set(twin.edges) == set(graph.edges)
+
+    _assert_binding_rejected(twin, twin_closed, depot, tasks, result)
+
+
+def test_verify_no_route_binding_rejects_other_restriction_mode() -> None:
+    data = (
+        MapBuilder()
+        .way(1, [(0.0, 0.0), (0.001, 0.0)], osm_nodes=(1, 2))
+        .build()
+    )
+    lenient = RoadGraph(data)
+    strict = RoadGraph(data, strict_restrictions=True)
+    # Both graphs share the very same edge table, so only the mode differs.
+    assert lenient.edges is strict.edges
+
+    scenario = strict.with_override(
+        speeds(strict), EdgeKey(1, 0, 1), EdgePatch(closed=True)
+    )
+    depot = depot_of(strict, 1, 0)
+    tasks = [task("t", 1, 0, 1)]
+    result = solve_exact(strict, scenario, depot, tasks)
+    assert result.status is SolveStatus.NO_ROUTE
+
+    verify_no_route_binding(strict, scenario, depot, tasks, result)
+    _assert_binding_rejected(lenient, scenario, depot, tasks, result)
+
+
+def test_verify_no_route_binding_is_a_noop_for_complete_results() -> None:
+    graph = greedy_graph()
+    scenario = speeds(graph)
+    depot = depot_of(graph, 10, 0)
+    tasks = [task("t", 10, 0, 1)]
+
+    result = solve_exact(graph, scenario, depot, tasks)
+
+    assert result.status is SolveStatus.COMPLETE
+    assert result.no_route_binding is None
+    verify_no_route_binding(graph, scenario, depot, tasks, result)
+
+
+def test_verify_no_route_binding_rejects_an_altered_budget() -> None:
+    """The binding is authoritative, so a different budget contradicts it."""
+    limits = SolveLimits(max_tasks=7, max_states=1_234)
+    graph, closed, depot, tasks, result = _closed_line_no_route(limits)
+    altered = replace(result, limits=SolveLimits(max_tasks=9, max_states=8_888))
+
+    _assert_binding_rejected(graph, closed, depot, tasks, altered)
+
+
+def test_verify_no_route_binding_rejects_a_missing_budget() -> None:
+    """A known binding budget cannot be hidden by dropping the result budget."""
+    limits = SolveLimits(max_tasks=7, max_states=1_234)
+    graph, closed, depot, tasks, result = _closed_line_no_route(limits)
+    hidden = replace(result, limits=None)
+
+    _assert_binding_rejected(graph, closed, depot, tasks, hidden)
+
+
+# --------------------------------------------------- recorded search budget
+
+
+def test_complete_result_records_actual_limits() -> None:
+    """A normal optimum remembers the budget it was searched under."""
+    graph = greedy_graph()
+    scenario = speeds(graph)
+    depot = depot_of(graph, 10, 0)
+    tasks = [task("t", 10, 0, 1)]
+    limits = SolveLimits(max_tasks=7, max_states=12_345)
+
+    result = solve_exact(graph, scenario, depot, tasks, limits=limits)
+
+    assert result.status is SolveStatus.COMPLETE
+    assert result.limits == limits
+    assert result.no_route_binding is None
+
+
+def test_empty_complete_result_records_actual_limits() -> None:
+    """The zero-task early return also records the budget."""
+    graph = greedy_graph()
+    scenario = speeds(graph)
+    depot = depot_of(graph, 10, 0)
+    limits = SolveLimits(max_tasks=3, max_states=999)
+
+    result = solve_exact(graph, scenario, depot, [], limits=limits)
+
+    assert result.status is SolveStatus.COMPLETE
+    assert result.steps == ()
+    assert result.limits == limits
+
+
+def test_early_no_route_records_actual_limits() -> None:
+    """The early no_route keeps the budget in sync with its binding."""
+    limits = SolveLimits(max_tasks=5, max_states=10_000)
+    *_, result = _closed_line_no_route(limits)
+
+    assert result.limits == limits
+    assert result.no_route_binding is not None
+    assert result.limits == result.no_route_binding.limits
+
+
+def test_queue_exhaustion_no_route_records_actual_limits() -> None:
+    """The exhausted-queue no_route keeps the budget in sync with its binding."""
+    graph = RoadGraph(
+        MapBuilder()
+        .way(
+            1,
+            [(0.0, 0.0), (0.001, 0.0)],
+            direction=Direction.FORWARD,
+            osm_nodes=(1, 2),
+        )
+        .build()
+    )
+    scenario = speeds(graph)
+    depot = depot_of(graph, 1, 0)
+    tasks = [task("t", 1, 0, 1)]
+    limits = SolveLimits(max_tasks=8, max_states=5_000)
+
+    result = solve_exact(graph, scenario, depot, tasks, limits=limits)
+
+    assert result.status is SolveStatus.NO_ROUTE
+    assert result.limits == limits
+    assert result.no_route_binding is not None
+    assert result.limits == result.no_route_binding.limits
