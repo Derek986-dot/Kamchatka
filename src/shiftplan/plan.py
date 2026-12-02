@@ -101,9 +101,7 @@ def build_plan(problem, engine="hgs", hgs_binary=None, hgs_time_limit_s=None, hg
             {
                 "id": loader["id"],
                 "class": "loader",
-                "timeline": [
-                    _clean_leg(problem, leg) for leg in loader_timelines[loader["id"]]
-                ],
+                "timeline": [_clean_leg(problem, leg) for leg in loader_timelines[loader["id"]]],
             }
         )
     for tr in trucks:
@@ -156,9 +154,7 @@ def build_plan(problem, engine="hgs", hgs_binary=None, hgs_time_limit_s=None, hg
         metrics["loaders"] = {}
         for loader in problem.loaders:
             timeline = loader_timelines[loader["id"]]
-            busy_s = sum(
-                leg["end_s"] - leg["start_s"] for leg in timeline if leg["kind"] == "load"
-            )
+            busy_s = sum(leg["end_s"] - leg["start_s"] for leg in timeline if leg["kind"] == "load")
             loader_loads = [load for load in loads if load["loader_id"] == loader["id"]]
             shift_len = float(loader["shift_end_s"]) - float(loader["shift_start_s"])
             metrics["loaders"][loader["id"]] = {
