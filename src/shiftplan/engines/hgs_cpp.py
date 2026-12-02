@@ -42,6 +42,7 @@ from ..domain.plows import OBJECTIVE_WEIGHTS, PlowTask, simulate
 BLADE_EPS = 1e-6  # фактический отвал >= eff_width - BLADE_EPS
 TIME_TOL = 1.0  # с, допуск сверки времён HGS против пересчёта Router
 ENV_VAR = "SHIFTPLAN_HGS"
+ENV_VAR_ALT = "SNEGOPLAN_HGS_BIN"
 DEFAULT_TIME_LIMIT_S = 10.0
 DEFAULT_SEED = 1
 
@@ -80,9 +81,10 @@ def resolve_hgs_binary(path=None):
                 f"PATH / переменную {ENV_VAR} / PATH."
             )
         return os.path.abspath(path)
-    env = os.environ.get(ENV_VAR)
-    if env:
-        candidates.append(env)
+    for var in (ENV_VAR_ALT, ENV_VAR):
+        env = os.environ.get(var)
+        if env:
+            candidates.append(env)
     for name in ("hgs", "hgs.exe"):
         found = shutil.which(name)
         if found:
@@ -109,6 +111,27 @@ def resolve_hgs_binary(path=None):
         "native/hgs/hgs.cpp` или cmake), либо укажите "
         f"путь через --hgs PATH / переменную {ENV_VAR} / PATH."
     )
+
+
+def hgs_build_info(path=None):
+    """Прочитать BUILD_INFO.json рядом с бинарником (T2.2/T2.8).
+
+    Возвращает dict или None; ошибки чтения не роняют вызов.
+    """
+    try:
+        binary = resolve_hgs_binary(path)
+    except HgsBinaryNotFoundError:
+        return None
+    info_path = os.path.join(os.path.dirname(binary), "BUILD_INFO.json")
+    try:
+        with open(info_path, encoding="utf-8") as stream:
+            info = json.load(stream)
+    except (OSError, ValueError):
+        return {"path": binary}
+    if isinstance(info, dict):
+        info.setdefault("path", binary)
+        return info
+    return {"path": binary}
 
 
 def travel_matrix(problem, router):

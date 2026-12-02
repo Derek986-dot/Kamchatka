@@ -53,7 +53,12 @@ import contextlib
 from shiftplan import __version__  # noqa: E402
 from shiftplan.console import configure_stdio  # noqa: E402
 from shiftplan.domain.model import Problem  # noqa: E402
-from shiftplan.engines.hgs_cpp import HgsBinaryNotFoundError, HgsError, resolve_hgs_binary  # noqa: E402
+from shiftplan.engines.hgs_cpp import (  # noqa: E402
+    HgsBinaryNotFoundError,
+    HgsError,
+    hgs_build_info,
+    resolve_hgs_binary,
+)
 from shiftplan.plan import build_plan  # noqa: E402
 
 API_VERSION = __version__
@@ -130,9 +135,15 @@ def _demo_generator():
 def _hgs_info():
     try:
         path = resolve_hgs_binary()
-        return {"available": True, "path": path}
     except HgsBinaryNotFoundError:
         return {"available": False, "path": None}
+    info = {"available": True, "path": path}
+    build = hgs_build_info(path)
+    if build:
+        info["version"] = build.get("git_sha") or build.get("source_hash")
+        info["built_at"] = build.get("built_at")
+        info["compiler"] = build.get("compiler")
+    return info
 
 
 def _tile_bytes(z, x, y):
