@@ -18,7 +18,6 @@ JSON-ручки ``/api/*`` (см. ``docs/API.md``).
 
 import argparse
 import base64
-import importlib.util
 import json
 import math
 import mimetypes
@@ -124,11 +123,9 @@ def _city_adapter():
 
 
 def _demo_generator():
-    """Ленивая загрузка генератора демо-маршрутов из scripts/."""
-    path = os.path.join(PROJECT_ROOT, "scripts", "make_demo_routes.py")
-    spec = importlib.util.spec_from_file_location("snegoplan_demo_routes", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    """Ленивая загрузка канонического генератора демо-маршрутов (T3.5)."""
+    from shiftplan.services import demo as module
+
     return module
 
 
