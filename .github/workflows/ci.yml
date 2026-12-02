@@ -10,234 +10,48 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  hgs:
-    name: HGS core (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Build hgs binary
-        shell: bash
-        run: |
-          set -e
-          mkdir -p backend/hgs/core/build
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            cmake -S backend/hgs/core -B backend/hgs/core/build -DCMAKE_BUILD_TYPE=Release
-            cmake --build backend/hgs/core/build --config Release
-            BIN="$PWD/backend/hgs/core/build/Release/hgs.exe"
-            [ -f "$BIN" ] || BIN="$PWD/backend/hgs/core/build/hgs.exe"
-          else
-            c++ -O2 -std=c++17 -o backend/hgs/core/build/hgs \
-              backend/hgs/core/main.cpp backend/hgs/core/instance.cpp backend/hgs/core/hgs.cpp
-            BIN="$PWD/backend/hgs/core/build/hgs"
-          fi
-          echo "HGS_BIN=$(cygpath -w "$BIN" 2>/dev/null || echo "$BIN")" >> "$GITHUB_ENV"
-
-      - name: Upload hgs artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: hgs-${{ matrix.os }}
-          path: backend/hgs/core/build/**/hgs*
-          if-no-files-found: error
-
-      - name: hgs core test harness (quick)
-        run: python backend/hgs/tests/run_tests.py --hgs "${{ env.HGS_BIN }}" --quick
-
-      - name: hgs CLI flags
-        shell: bash
-        run: |
-          set -e
-          "$HGS_BIN" --version
-          "$HGS_BIN" --help
-
-  shiftplan:
-    name: shiftplan end-to-end (${{ matrix.os }})
-    needs: hgs
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Download hgs artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: hgs-${{ matrix.os }}
-          path: backend/hgs/core/build
-
-      - name: Prepare hgs binary
-        shell: bash
-        run: |
-          set -e
-          BIN=$(find backend/hgs/core/build -type f \( -name 'hgs.exe' -o -name 'hgs' \) | head -n1)
-          [ -n "$BIN" ] || { echo "HGS binary not found"; exit 1; }
-          chmod +x "$BIN" || true
-          echo "SHIFTPLAN_HGS=$(cygpath -w "$PWD/$BIN" 2>/dev/null || echo "$PWD/$BIN")" >> "$GITHUB_ENV"
-
-      - name: Install python deps
-        run: pip install -e "backend/shiftplan[test]" -c backend/shiftplan/constraints.txt
-
-      - name: pytest (HGS is the default engine)
-        working-directory: backend/shiftplan
-        run: python -m pytest tests -q
-
-      - name: CLI end-to-end (JSON and Excel)
-        working-directory: backend/shiftplan
-        run: |
-          python -m shiftplan.cli ../../data/examples/input.json out/plan.json
-          python -m shiftplan.cli ../../data/examples/demo_input.xlsx out/plan_xlsx.json
-          python -c "import json;a=json.load(open('out/plan.json',encoding='utf-8'));b=json.load(open('out/plan_xlsx.json',encoding='utf-8'));assert a['metrics']['total']==b['metrics']['total'];print('metrics match:',a['metrics']['total'])"
-
-  python-compat:
-    name: python ${{ matrix.python }} (no HGS)
+  quality:
+    name: quality (python ${{ matrix.python }})
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python: ["3.10", "3.12"]
-    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+
+      - uses: astral-sh/setup-uv@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Install
-        run: pip install -e "backend/shiftplan[test]" -c backend/shiftplan/constraints.txt
-      - name: pytest without HGS
-        working-directory: backend/shiftplan
-        run: python -m pytest tests -q -m "not requires_hgs"
+          enable-cache: true
 
-  web:
-    name: frontend checks
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Node checks
-        working-directory: frontend
-        run: |
-          node --check js/util.js
-          node --check js/gps.js
-          node --check js/map.js
-          node --check js/api.js
-          node --check js/plan.js
-          node --check js/analytics.js
-          node --check js/app.js
-          node test/smoke.js
-          node test/api-smoke.js
-          node test/dom-static.js
-          node test/dom-smoke.js
-          node test/a11y-static.js
-          node test/city-map-static.js
-          node test/city-map-performance.js
-
-  web-app:
-    name: web SPA build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - name: Install
-        working-directory: web
-        run: npm ci
-      - name: Build
-        working-directory: web
-        run: npm run build
-      - name: Test
-        working-directory: web
-        run: npm test
 
-  city:
-    name: city_map -> SWGI plan
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          lfs: true
-      - name: Install python deps
-        run: pip install -e "backend/shiftplan[test]" -c backend/shiftplan/constraints.txt
-      - name: Adapter smoke
-        run: |
-          python backend/city_map.py data/maps/graph_city_data.js \
-            data/examples/city_map_scenario_smoke.json /tmp/input_city.json \
-            --signals data/maps/signals_osm.js --signals data/maps/signals_ksodd.js \
-            --diag /tmp/diag_city.json
-          PYTHONPATH=backend/shiftplan python -m shiftplan.city_map data/maps/graph_city_data.js \
-            data/examples/city_map_scenario_smoke.json /tmp/input_city_package.json \
-            --signals data/maps/signals_osm.js --signals data/maps/signals_ksodd.js
-          python -c "import json; a=json.load(open('/tmp/input_city.json')); b=json.load(open('/tmp/input_city_package.json')); assert a==b"
-      - name: Plan smoke (no HGS required)
-        working-directory: backend/shiftplan
-        run: |
-          python -m shiftplan.cli /tmp/input_city.json /tmp/plan_city.json --engine swgi --snapshot /tmp/snapshot_city.json
-          python -c "from shiftplan.snapshot import validate_store; import json; validate_store(json.load(open('/tmp/snapshot_city.json')))"
-      - name: GPS matcher benchmark
-        run: PYTHONPATH=backend/shiftplan python backend/shiftplan/bench_match.py
+      - name: check
+        run: uv run poe check
 
-  scenarios:
-    name: scenario suite (API + generator)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          lfs: true
-      - name: Run stdlib scenario suite
-        run: |
-          python3 tests/backend/test_scenarios.py -v
-          python3 tests/backend/test_server_hardening.py -v
+      - name: hgs-build
+        run: uv run poe hgs-build
 
-  web-e2e:
-    name: SPA browser smoke
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          lfs: true
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - name: Install python deps
-        run: pip install -e "backend/shiftplan[test]" -c backend/shiftplan/constraints.txt
-      - name: Install web deps
-        working-directory: web
-        run: npm ci
-      - name: Browser available?
-        id: browser
-        shell: bash
-        run: |
-          if [ -x /usr/bin/google-chrome ] || command -v google-chrome >/dev/null 2>&1 \
-             || [ -x /usr/bin/chromium ] || [ -x /usr/bin/chromium-browser ]; then
-            echo "ok=1" >> "$GITHUB_OUTPUT"
-          else
-            echo "ok=" >> "$GITHUB_OUTPUT"
-            echo "::warning::headless Chrome не найден — браузерный smoke пропущен"
-          fi
-      - name: Start backend and vite
-        if: steps.browser.outputs.ok == '1'
-        shell: bash
-        run: |
-          set -e
-          python backend/api/server.py --port 8080 > /tmp/api.log 2>&1 &
-          (cd web && npm run dev > /tmp/vite.log 2>&1 &)
-          for i in $(seq 1 90); do
-            if curl -sf http://127.0.0.1:8080/api/health >/dev/null \
-               && curl -sf http://127.0.0.1:5173/ >/dev/null; then
-              echo "servers are up"; exit 0
-            fi
-            sleep 1
-          done
-          echo "servers did not start"; tail -50 /tmp/api.log /tmp/vite.log; exit 1
-      - name: Run browser scenarios
-        if: steps.browser.outputs.ok == '1'
-        run: node tests/e2e/browser_scenarios.cjs
+      - name: hgs-check
+        run: uv run poe hgs-check
 
+      - name: test-all
+        run: uv run poe test-all
+
+      - name: web-check
+        run: uv run poe web-check
+
+      - name: openapi-check
+        run: uv run poe openapi-check
+
+      - name: docs-check
+        run: uv run poe docs-check
+
+      - name: secrets-check
+        run: uv run poe secrets-check
+
+      - name: e2e
+        run: uv run poe e2e
