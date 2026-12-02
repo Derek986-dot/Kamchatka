@@ -119,8 +119,23 @@ def _commit_outputs(staged_targets):
                     os.unlink(backup)
 
 
+def _serve(argv):
+    """`shiftplan serve` -- HTTP API + SPA (см. legacy_server).
+
+    `--reload` принимается для совместимости с `poe dev`; перезагрузка
+    реализуется внешним watcher-ом, здесь флаг игнорируется.
+    """
+    from shiftplan import legacy_server
+
+    forwarded = [arg for arg in argv if arg != "--reload"]
+    return legacy_server.main(forwarded)
+
+
 def main(argv=None):
     configure_stdio()
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "serve":
+        return _serve(args[1:])
     ap = argparse.ArgumentParser(description="Расчёт смены снегоуборки")
     ap.add_argument("input", help="входной JSON или Excel (.xlsx)")
     ap.add_argument("output", help="куда записать план JSON")
