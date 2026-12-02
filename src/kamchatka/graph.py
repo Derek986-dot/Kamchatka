@@ -275,6 +275,15 @@ class RoadGraph:
         active = scenario if scenario is not None else self._base_scenario
         return self._turns.allowed_next(node_id, turn_state, active)
 
+    def blocking_relation(
+        self,
+        node_id: NodeId,
+        turn_state: TurnState,
+        edge_key: EdgeKey,
+    ) -> int | None:
+        """Relation id that forbids ``edge_key`` after ``turn_state``, if any."""
+        return self._turns.blocking_relation(node_id, turn_state, edge_key)
+
     def validate_path(
         self,
         spans: Sequence[SpanRef | EdgeKey | Span],

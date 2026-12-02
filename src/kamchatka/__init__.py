@@ -18,6 +18,7 @@ from __future__ import annotations
 from .errors import (
     DuplicateTaskError,
     EdgeUnavailableError,
+    FleetCatalogError,
     InconclusiveSearchError,
     InvalidDepotError,
     InvalidSolverInputError,
@@ -61,6 +62,13 @@ from .exact import (
     solve_open_route,
     verify_no_route,
     verify_solution,
+)
+from .fleet import (
+    Fleet,
+    FleetVehicle,
+    VehicleCapability,
+    VehicleType,
+    load_fleet,
 )
 from .geometry import haversine_m, length_m
 from .graph import RoadGraph, Span, load_graph
@@ -128,6 +136,9 @@ __all__ = [
     "EdgePatch",
     "EdgeUnavailableError",
     "ExactResult",
+    "Fleet",
+    "FleetCatalogError",
+    "FleetVehicle",
     "InconclusiveSearchError",
     "InvalidDepotError",
     "InvalidSolverInputError",
@@ -191,12 +202,15 @@ __all__ = [
     "UnsupportedRestrictionError",
     "UnsupportedShiftLimitError",
     "Vehicle",
+    "VehicleCapability",
+    "VehicleType",
     "VertexRef",
     "Way",
     "__version__",
     "build_run_document",
     "haversine_m",
     "length_m",
+    "load_fleet",
     "load_graph",
     "load_map",
     "local_node_id",

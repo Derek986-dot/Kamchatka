@@ -1,28 +1,110 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-  <meta charset="utf-8">
+    <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Kamchatka — открытый маршрут</title>
+  <title>Kamchatka — маршрут и уборка</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
   <header class="app-header">
-    <h1>Kamchatka — маршрут А → Б</h1>
+    <h1>Kamchatka — маршрут и уборка</h1>
     <p class="hint">
-      Выберите на карте старт и финиш, затем профиль машины и нажмите
-      «Рассчитать». Карту можно тянуть мышью и масштабировать колесом.
+      Режим «Маршрут А → Б» строит один маршрут между двумя точками.
+      Режим «Ручная уборка» собирает сценарий из базы и направленных участков:
+      база выбирается одним кликом, участок — двумя кликами по одной дороге,
+      порядок кликов задаёт направление. Режим «Район» выбирает готовый кластер
+      улиц Хабаровска и добавляет машины — тракторы-плуги и камазы-самосвалы, —
+      которые убирают снег и вывозят его. Карту можно тянуть мышью и
+      масштабировать колесом.
     </p>
   </header>
 
   <main class="app-main">
-    <section class="toolbar" aria-label="Управление маршрутом">
+    <section class="toolbar mode-switch" aria-label="Режим работы">
+      <button type="button" id="mode-route" aria-pressed="false">
+        Маршрут А → Б
+      </button>
+      <button type="button" id="mode-manual" class="active" aria-pressed="true">
+        Ручная уборка
+      </button>
+      <button type="button" id="mode-cluster" aria-pressed="false">
+        Район
+      </button>
+    </section>
+
+    <section class="toolbar" id="route-controls" hidden aria-label="Управление маршрутом">
       <button type="button" id="pick-start" aria-pressed="false">Выбрать старт</button>
       <button type="button" id="pick-finish" aria-pressed="false">Выбрать финиш</button>
       <label for="profile">Профиль</label>
       <select id="profile" disabled></select>
       <button type="button" id="calculate" disabled>Рассчитать</button>
+    </section>
+
+    <section class="toolbar" id="manual-controls" aria-label="Ручной сценарий уборки">
+      <button type="button" id="pick-depot" aria-pressed="false">Выбрать базу</button>
+      <button type="button" id="add-span" aria-pressed="false">Добавить участок</button>
+      <button type="button" id="manual-calculate" disabled>Рассчитать уборку</button>
+      <button type="button" id="manual-clear" disabled>Сбросить сценарий</button>
+    </section>
+
+    <section id="manual-panel" class="manual-panel" aria-label="Ручной сценарий">
+      <h2>Ручной сценарий</h2>
+      <p class="manual-depot-line">
+        База: <span id="manual-depot">не выбрана</span>
+      </p>
+      <ol id="manual-spans" class="manual-spans"></ol>
+      <p id="manual-hint" class="manual-hint">
+        Лимит — 5 участков. Участок задаётся двумя кликами по одной дороге.
+      </p>
+    </section>
+
+    <section class="toolbar cluster-controls" id="cluster-controls" hidden
+             aria-label="План уборки по району">
+      <label for="cluster-select">Район</label>
+      <select id="cluster-select" disabled>
+        <option value="">Загрузка районов…</option>
+      </select>
+      <fieldset class="vehicle-group">
+        <legend>Тракторы</legend>
+        <label>кол-во
+          <input type="number" id="tractor-count" min="0" max="10" step="1" value="2">
+        </label>
+        <label>транзит, км/ч
+          <input type="number" id="tractor-transit" min="1" step="1" value="25">
+        </label>
+        <label>уборка, км/ч
+          <input type="number" id="tractor-service" min="1" step="1" value="10">
+        </label>
+      </fieldset>
+      <fieldset class="vehicle-group">
+        <legend>Камазы</legend>
+        <label>кол-во
+          <input type="number" id="kamaz-count" min="0" max="10" step="1" value="1">
+        </label>
+        <label>транзит, км/ч
+          <input type="number" id="kamaz-transit" min="1" step="1" value="45">
+        </label>
+        <label>кузов, м³
+          <input type="number" id="kamaz-capacity" min="1" step="1" value="12">
+        </label>
+      </fieldset>
+      <button type="button" id="cluster-plan" disabled>Построить план района</button>
+    </section>
+
+    <section id="cluster-panel" class="cluster-panel" hidden aria-label="Сводка района">
+      <h2>План района: <span id="cluster-title">—</span></h2>
+      <p class="cluster-summary">
+        Улиц в кластере: <span id="cluster-streets">—</span>,
+        участков: <span id="cluster-tasks">—</span>,
+        длина: <span id="cluster-length">—</span>.
+      </p>
+      <p class="cluster-haul">
+        Снег к вывозу: <span id="cluster-volume">—</span>,
+        рейсов камазов: <span id="cluster-trips">—</span>,
+        суммарная разгрузка: <span id="cluster-unload">—</span>.
+      </p>
     </section>
 
     <section class="map-wrap">
@@ -41,6 +123,18 @@
           <dd id="result-duration">—</dd>
         </div>
       </dl>
+    </section>
+
+    <section id="fleet-panel" class="fleet-panel" hidden aria-label="План уборки">
+      <h2>План уборки</h2>
+      <p class="fleet-makespan">
+        Вся уборка завершится через <span id="fleet-makespan">—</span>
+      </p>
+      <p class="fleet-hint">
+        Сплошная линия — транзит, пунктир — уборка, маркер «Д» — база.
+        У каждого рейса свой цвет.
+      </p>
+      <ul id="fleet-legend" class="fleet-legend"></ul>
     </section>
   </main>
 

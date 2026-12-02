@@ -42,6 +42,30 @@ class MapLoadError(KamchatkaError):
         return " ".join(parts)
 
 
+class FleetCatalogError(KamchatkaError, ValueError):
+    """The fleet catalog cannot be trusted and must not be used."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        vehicle_id: str | None = None,
+        reason: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.vehicle_id = vehicle_id
+        self.reason = reason
+
+    def __str__(self) -> str:
+        parts = [self.message]
+        if self.vehicle_id is not None:
+            parts.append(f"vehicle_id={self.vehicle_id!r}")
+        if self.reason is not None:
+            parts.append(f"reason={self.reason!r}")
+        return " ".join(parts)
+
+
 class UnknownEntityError(KamchatkaError):
     """A lookup referenced an entity that is not present in the graph."""
 

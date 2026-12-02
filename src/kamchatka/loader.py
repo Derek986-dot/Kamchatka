@@ -16,6 +16,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, TypeGuard
 
+from .config import MapImportConfig
 from .errors import MapLoadError
 from .geometry import haversine_m, is_finite_coordinate, is_finite_number
 from .model import (
@@ -45,6 +46,9 @@ _DIRECTIONS: Final[Mapping[str, Direction]] = {
     direction.value: direction for direction in Direction
 }
 
+_MISSING: Final = object()
+"""Sentinel distinguishing an absent property from a present ``null``."""
+
 _RESTRICTION_DIAGNOSTIC_CODES: Final[Mapping[RestrictionStatus, str]] = {
     RestrictionStatus.UNBOUND: "restriction_unbound",
     RestrictionStatus.UNSUPPORTED: "restriction_unsupported",
@@ -71,8 +75,8 @@ def _optional_finite(value: object) -> float | None:
     return float(value) if _finite_number(value) else None
 
 
-def _feature_identifier(feature: Mapping[str, Any]) -> int | str | None:
-    value = feature.get("id")
+def _feature_identifier(feature: Mapping[str, Any], key: str = "id") -> int | str | None:
+    value = feature.get(key)
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, str)):
@@ -109,7 +113,9 @@ class _MemberResolution:
 class _Loader:
     """Single use builder for one immutable :class:`MapData` snapshot."""
 
-    def __init__(self) -> None:
+    def __init__(self, config: MapImportConfig | None = None) -> None:
+        self._config = config if config is not None else MapImportConfig()
+        self._mapping = self._config.mapping
         self._ways: dict[int, Way] = {}
         self._nodes: dict[NodeId, _NodeRecord] = {}
         self._edges: dict[EdgeKey, Edge] = {}
@@ -178,11 +184,11 @@ class _Loader:
             )
 
     def _load_way(self, feature: Mapping[str, Any], geometry: Mapping[str, Any]) -> None:
-        way_id = feature.get("id")
+        way_id = feature.get(self._mapping.id)
         if not _is_int(way_id):
             raise MapLoadError(
                 "way id must be an integer",
-                feature_id=_feature_identifier(feature),
+                feature_id=_feature_identifier(feature, self._mapping.id),
                 reason="invalid_way_id",
             )
         if way_id in self._seen_way_ids:
@@ -254,7 +260,7 @@ class _Loader:
     def _parse_osm_nodes(
         self, feature: Mapping[str, Any], way_id: int, vertex_count: int
     ) -> tuple[int | None, ...]:
-        raw = feature.get("osm_nodes")
+        raw = feature.get(self._mapping.osm_nodes)
         if not isinstance(raw, list):
             raise MapLoadError(
                 f"way {way_id} osm_nodes must be a list",
@@ -279,7 +285,9 @@ class _Loader:
     def _parse_direction(
         self, properties: Mapping[str, Any], way_id: int
     ) -> Direction:
-        raw = properties.get("direction")
+        raw = properties.get(self._mapping.direction, _MISSING)
+        if raw is _MISSING:
+            return self._config.default_direction
         if not isinstance(raw, str) or raw not in _DIRECTIONS:
             raise MapLoadError(
                 f"way {way_id} has an unknown direction {raw!r}",
@@ -289,7 +297,7 @@ class _Loader:
         return _DIRECTIONS[raw]
 
     def _parse_name(self, properties: Mapping[str, Any], way_id: int) -> str | None:
-        raw = properties.get("name")
+        raw = properties.get(self._mapping.name)
         if raw is not None and not isinstance(raw, str):
             raise MapLoadError(
                 f"way {way_id} name must be a string or null",
@@ -299,9 +307,9 @@ class _Loader:
         return raw
 
     def _parse_width(self, properties: Mapping[str, Any], way_id: int) -> float | None:
-        raw = properties.get("width_m")
+        raw = properties.get(self._mapping.width)
         if raw is None:
-            return None
+            return self._config.default_width_m
         if not _finite_number(raw) or raw <= 0:
             raise MapLoadError(
                 f"way {way_id} width_m must be a positive finite number",
@@ -311,7 +319,7 @@ class _Loader:
         return float(raw)
 
     def _parse_slope(self, properties: Mapping[str, Any], way_id: int) -> float | None:
-        raw = properties.get("slope_pct")
+        raw = properties.get(self._mapping.slope)
         if raw is None:
             return None
         if not _finite_number(raw):
@@ -724,12 +732,17 @@ def _restriction_kind(
     return None, raw, "unknown_restriction"
 
 
-def load_map(path: str | Path) -> MapData:
+def load_map(
+    path: str | Path, *, config: MapImportConfig | None = None
+) -> MapData:
     """Load and validate the GeoJSON snapshot stored at ``path``.
 
     The file bytes are read once, hashed with SHA-256 and decoded as UTF-8.
     Validation failures raise :class:`MapLoadError` with a stable ``reason`` and,
     where applicable, the offending ``feature_id``. Non-fatal observations are
     returned in :attr:`MapData.diagnostics`.
+
+    Passing ``config`` overrides the property names and the fallback values used
+    for absent road attributes; omitting it keeps the historical behaviour.
     """
-    return _Loader().load(path)
+    return _Loader(config).load(path)
