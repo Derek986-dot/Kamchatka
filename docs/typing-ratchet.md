@@ -7,7 +7,9 @@
 ## mypy
 
 Исключения заданы в `pyproject.toml`, `[[tool.mypy.overrides]]`. Strict уже
-включён для `shiftplan.core.*` и `shiftplan.api.*`.
+включён для `shiftplan.core.*`; `shiftplan.api.*` зарезервирован под миграцию
+на FastAPI (см. [`adr/0004-fastapi.md`](adr/0004-fastapi.md)) и появится вместе
+с ней.
 
 Порядок снятия `ignore_errors` (по одному модулю за PR, начиная с простого):
 
@@ -19,7 +21,7 @@
 - [ ] `shiftplan.domain.plows` — построение задач.
 - [ ] `shiftplan.domain.city_graph`, `city_map`, `snapshot`.
 - [ ] `shiftplan.engines.hgs_cpp` — адаптер HGS.
-- [ ] `shiftplan.services.excel`, `services.demo`.
+- [ ] `shiftplan.services.excel`, `shiftplan.simulator.demo`.
 - [ ] `shiftplan.analytics.*` — GPS, калибровка, веб-дашборд, workflow.
 - [ ] `shiftplan.simulator.*`.
 - [ ] `shiftplan.plan`, `shiftplan.cli`, `shiftplan.legacy_server` (последний

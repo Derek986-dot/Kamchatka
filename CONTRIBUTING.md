@@ -1,15 +1,28 @@
 # Как контрибьютить в Снегоплан
 
-Коротко: задачи — в issues (`MAP-xx` / `ALG-xx` / `WEB-xx`), работа — в feature-
-ветке, слияние — через pull request с зелёным CI. Правила продукта, роли и
-DoR/DoD — [`docs/product/README.md`](docs/product/README.md); что за продукт и
-сценарии — [`docs/PRODUCT.md`](docs/PRODUCT.md).
+Задачи — в issues (`MAP-xx` / `ALG-xx` / `WEB-xx`), работа — в отдельной ветке,
+слияние — через pull request с зелёным CI. Правила продукта, роли и DoR/DoD —
+[`docs/product/README.md`](docs/product/README.md); что за продукт и сценарии —
+[`docs/PRODUCT.md`](docs/PRODUCT.md). Индекс документации —
+[`docs/README.md`](docs/README.md).
 
-## 1. Ветки
+## 1. Структура репозитория
+
+| Путь | Содержимое |
+|---|---|
+| `src/shiftplan/` | Python-пакет: `domain/`, `engines/`, `analytics/`, `services/`, `simulator/`, `core/`, `cli.py` |
+| `native/hgs/` | C++17 ядро HGS и его README |
+| `scripts/` | сборка HGS, проверки web/docs/secrets, bench, генераторы |
+| `web/` | React + Vite SPA (единственный фронтенд) |
+| `data/` | карты, примеры, сценарии, GPS (см. `data/README.md`) |
+| `tests/` | pytest и e2e-сценарии |
+| `docs/` | контракты, runbook, алгоритмы, ADR |
+
+## 2. Ветки
 
 | Ветка | Смысл | Кто пушит |
 |---|---|---|
-| `main` | релизное состояние; тэги версий; интеграция треков | через PR |
+| `main` | релизное состояние; тэги версий | через PR |
 | `feat/<ID>-<slug>` | новая функциональность, напр. `feat/WEB-15-operator-dashboard` | автор задачи |
 | `fix/<ID>-<slug>` | исправление дефекта, напр. `fix/MAP-05-polyline` | автор задачи |
 | `docs/<ID>-<slug>` | документация | автор задачи |
@@ -21,15 +34,11 @@ DoR/DoD — [`docs/product/README.md`](docs/product/README.md); что за пр
 - `main` не пушим напрямую и не переписываем историю;
 - перед PR подтягиваем базу: `git fetch origin && git rebase origin/main`.
 
-> Историческая ветка `algorithm` больше не существует: вся работа уже в `main`.
-> CI (`.github/workflows/ci.yml`) запускается на `main`, `feature/**`,
-> `feat/**`, `fix/**`, `chore/**`, `docs/**`, `integration/**` и на всех PR.
+CI (`.github/workflows/ci.yml`) запускается на `main`, `feature/**`, `feat/**`,
+`fix/**`, `chore/**`, `docs/**`, `integration/**` и на всех PR, на Python 3.10 и
+3.12.
 
-Защита `main` (ruleset) включается, когда репозиторий станет public или будет
-оформлен GitHub Pro — до этого правило «не пушить в main» действует по
-договорённости.
-
-## 2. Коммиты
+## 3. Коммиты
 
 Conventional Commits, английский тип, русское или английское описание:
 
@@ -45,84 +54,97 @@ Refs: #12
 `scope` — по папке/треку: `algorithm`, `map`, `web`, `api`, `analytics`,
 `hgs`, `docs`.
 
-Примеры из истории:
-
-```text
-feat(analytics): operator review -> calibration workflow + coverage
-fix(algorithm): harden inputs, align engines, add stress/bench tools
-ci: pick real hgs binary instead of cmake .recipe (ALG-08)
-```
-
 Требования:
 
 - в сообщении или теле — ссылка на issue (`Refs: #<N>` или `(<ID>)`);
 - не смешивать в одном коммите несвязанные изменения;
-- не коммитить секреты, `out/`, `*.egg-info`, `__pycache__`.
+- не коммитить секреты, `out/`, `*.egg-info`, `__pycache__`, `node_modules`,
+  `web/dist`.
 
-## 3. Перед PR (DoR/DoD кратко)
+## 4. Установка и ежедневный цикл
+
+```bat
+uv sync --all-extras
+uv run poe hooks
+```
+
+`poe hooks` ставит pre-commit: `ruff` + `ruff-format`, `gitleaks`, а также
+`check-added-large-files --maxkb=1500`, `end-of-file-fixer`,
+`trailing-whitespace`, `check-merge-conflict`.
+
+Проверки из корня репозитория:
+
+```bat
+uv run poe check          :: ruff + mypy + тесты без requires_hgs
+uv run poe test-all       :: полный pytest
+uv run poe hgs-build      :: собрать native/hgs/build/hgs[.exe]
+uv run poe hgs-check      :: smoke + тесты requires_hgs
+uv run poe web-check      :: tsc + unit + production build SPA
+uv run poe docs-check     :: висячие ссылки на файлы
+uv run poe secrets-check  :: проверка секретов
+```
+
+`openapi-check` объявлена в `pyproject.toml`, но скрипт `scripts/openapi_check.py`
+пока отсутствует (см. `docs/BLOCKERS.md`, B-05).
+
+Без собранного HGS тесты с маркером `requires_hgs` пропускаются, а не падают.
+CLI/API при `engine=hgs` без бинарника возвращают понятную ошибку; молчаливого
+отката на SWGI нет.
+
+E2E требует запущенных API (`127.0.0.1:8080`) и Vite (`127.0.0.1:5173`):
+
+```bat
+uv run poe e2e
+```
+
+Подробности — [`docs/runbook.md`](docs/runbook.md).
+
+## 5. Перед PR (DoR/DoD кратко)
 
 - [ ] задача имеет acceptance-критерии и не заблокирована;
 - [ ] код собирается/запускается локально;
-- [ ] тесты зелёные (см. §4);
-- [ ] документация/контракт обновлены (`docs/API.md`, `data/README.md`,
-      `backend/README.md` — если менялись форматы);
+- [ ] пройдены `check` и релевантные задачи (`test-all`, `hgs-check`, `web-check`);
+- [ ] документация/контракт обновлены, если менялись форматы:
+      [`docs/contract.md`](docs/contract.md), [`docs/API.md`](docs/API.md),
+      `data/README.md`, [`docs/gps-csv.md`](docs/gps-csv.md);
+- [ ] при изменении поведения алгоритма обновлён соответствующий файл в
+      [`docs/algorithms/`](docs/algorithms/);
 - [ ] в PR есть «как проверить» и ссылка на issue;
 - [ ] нет секретов и больших производных файлов.
 
-## 4. Проверки
+## 6. Стиль кода
 
-Backend (из корня):
-
-```bat
-pip install -e "backend/shiftplan[test]"
-cd backend\shiftplan
-python -m pytest tests -q -m "not requires_hgs"
-```
-
-С собранным HGS — полный прогон `python -m pytest tests -q`. Без HGS
-HGS-зависимые тесты должны skip, а не падать.
-
-Frontend:
-
-```bat
-cd frontend
-node --check js\util.js
-node test\smoke.js
-node test\api-smoke.js
-node test\dom-static.js
-node test\dom-smoke.js
-```
-
-City/API smoke:
-
-```bat
-python backend\city_map.py data\maps\graph_city_data.js ^
-  data\examples\city_map_scenario_smoke.json out\input_city.json
-cd backend\shiftplan
-python -m shiftplan.cli ..\..\out\input_city.json out\plan_city.json --engine swgi
-```
-
-CI (`.github/workflows/ci.yml`) гоняет то же на Windows и Linux; PR не мёржат с
-красным CI.
-
-## 5. Стиль кода
-
-- Python — stdlib-first, PEP 8, типы в новых публичных функциях; не тащить
-  зависимости без необходимости.
-- JS — обычный ES5-совместимый браузерный код, без сборки и CDN.
+- Python 3.10+, `from __future__ import annotations` в новых модулях, типы в
+  новых публичных функциях; план ужесточения — [`docs/typing-ratchet.md`](docs/typing-ratchet.md).
+- Формат и линт — `ruff` (`line-length = 100`), импорты сортирует `ruff`.
+- C++ — C++17, без внешних зависимостей кроме `json.hpp`.
+- TypeScript — strict; SPA не считает маршруты и не читает файловые пути, только
+  `/api/*` (см. [`docs/API.md`](docs/API.md)).
 - Не менять формат `input.json` / `plan.json` / snapshot без обновления
   контракта и тестов.
-- Логика — в backend, UI не считает маршруты и не ходит по файловым путям
-  (см. `docs/API.md`).
 
-## 6. Секреты
+## 7. Как добавить движок
+
+1. Модуль в `src/shiftplan/engines/` с функцией вида
+   `plan_plows_<engine>(problem, routers, tasks, unreachable, ...)`.
+2. Декодирование результата должно независимо проверять задачи, габариты,
+   достижимость и времена, а не доверять внешнему решателю.
+3. Выбор движка — явный: `--engine` в CLI, поле `engine` в `POST /api/plan`.
+   Ошибка «движок недоступен» лучше молчаливого отката.
+4. Тесты: детерминизма, недоступного бинарника и валидации некорректного
+   ответа. Дорогие тесты помечайте `@pytest.mark.requires_hgs` или `slow`.
+5. Документация — `docs/algorithms/<engine>.md` и обновление
+   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) при смене потока.
+
+## 8. Секреты
 
 - Ключ Polza хранится только в env-переменной `POLZA_API_KEY`; в конфиге —
   `{env:POLZA_API_KEY}`.
 - `.env`, `*.pem`, `*.key` — в `.gitignore`; не добавлять в коммиты.
+- `gitleaks` запускается в pre-commit и в `poe secrets-check`.
 - Если секрет попал в историю — отозвать ключ, а не «замазывать» коммит.
 
-## 7. Вопросы
+## 9. Вопросы
 
 Открывайте issue с метками `track::*`, `prio::*`, `type::*` (таксономия —
 [`docs/product/labels.md`](docs/product/labels.md)) или спрашивайте в PR.
