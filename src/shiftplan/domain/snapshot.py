@@ -25,9 +25,11 @@
 позднее изменение не применяется задним числом.
 """
 
+import contextlib
 import hashlib
 import json
 import os
+import tempfile
 from datetime import datetime, timedelta, timezone
 
 from ..core.timeutil import parse_iso8601
@@ -368,6 +370,12 @@ def build_version(
         "plan_version_id": version_id,
         "shift_id": f"{zone}/{_local_date(scale_start, tz).isoformat()}",
         "schema_version": SNAPSHOT_SCHEMA,
+        "meta": {
+            "zone": zone,
+            "engine": engine,
+            "seed": engine_info.get("seed"),
+            "graph_version": graph["version"],
+        },
         "graph_version": graph["version"],
         "planner_version": PLANNER_VERSION,
         "cost_profile_version": cost,
@@ -472,11 +480,21 @@ def issue_snapshot(
     out_dir = os.path.dirname(os.path.abspath(path))
     if out_dir and not os.path.isdir(out_dir):
         os.makedirs(out_dir)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(store, f, ensure_ascii=False, indent=2)
-        f.write("\n")
-    os.replace(tmp, path)
+    # MAP-04: атомарная запись -- временный файл в том же каталоге, flush +
+    # fsync, затем os.replace. Сбой не оставляет частичный файл и не портит
+    # ранее записанный снимок.
+    fd, tmp = tempfile.mkstemp(prefix=".snapshot-", suffix=".tmp", dir=out_dir or ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(store, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
     return store, True
 
 
