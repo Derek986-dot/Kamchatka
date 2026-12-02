@@ -74,7 +74,7 @@ def build_plan(problem, engine="hgs", hgs_binary=None, hgs_time_limit_s=None, hg
     else:
         plow_result = plan_plows(problem, routers, tasks, unreachable)
     windrows, road_events = make_windrows(problem, plow_result)
-    loads, loader_tl, trucks, leftovers = simulate_loading(problem, routers, windrows)
+    loads, loader_timelines, trucks, leftovers = simulate_loading(problem, routers, windrows)
 
     vehicles = []
     metrics = {"objective_weights": OBJECTIVE_WEIGHTS, "plows": {}, "total": {}}
@@ -96,14 +96,16 @@ def build_plan(problem, engine="hgs", hgs_binary=None, hgs_time_limit_s=None, hg
             "overtime_s": _r(sim["overtime"]),
             "tasks": len(plow_result[plow["id"]]["route"]),
         }
-    loader = problem.loaders[0]
-    vehicles.append(
-        {
-            "id": loader["id"],
-            "class": "loader",
-            "timeline": [_clean_leg(problem, leg) for leg in loader_tl],
-        }
-    )
+    for loader in problem.loaders:
+        vehicles.append(
+            {
+                "id": loader["id"],
+                "class": "loader",
+                "timeline": [
+                    _clean_leg(problem, leg) for leg in loader_timelines[loader["id"]]
+                ],
+            }
+        )
     for tr in trucks:
         vehicles.append(
             {
@@ -148,6 +150,23 @@ def build_plan(problem, engine="hgs", hgs_binary=None, hgs_time_limit_s=None, hg
         "unreachable": len(unreachable),
         "makespan_s": _r(makespan),
     }
+    if len(problem.loaders) > 1:
+        # Дополнительная сводка по парку погрузчиков (T3.1); при одном
+        # погрузчике её нет, чтобы план оставался побайтово прежним.
+        metrics["loaders"] = {}
+        for loader in problem.loaders:
+            timeline = loader_timelines[loader["id"]]
+            busy_s = sum(
+                leg["end_s"] - leg["start_s"] for leg in timeline if leg["kind"] == "load"
+            )
+            loader_loads = [load for load in loads if load["loader_id"] == loader["id"]]
+            shift_len = float(loader["shift_end_s"]) - float(loader["shift_start_s"])
+            metrics["loaders"][loader["id"]] = {
+                "loads": len(loader_loads),
+                "loaded_m3": _r(sum(load["volume_m3"] for load in loader_loads)),
+                "busy_s": _r(busy_s),
+                "idle_s": _r(max(0.0, shift_len - busy_s)),
+            }
 
     shift_vehicles = problem.plows or problem.loaders or problem.trucks
     shift_s = (
