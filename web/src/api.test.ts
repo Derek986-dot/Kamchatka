@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildDemoPlan, fetchGraphBbox, fetchHealth, TIMEOUTS } from "./api";
+import { ApiError, buildDemoPlan, engineOptions, fetchGraphBbox, fetchHealth, TIMEOUTS } from "./api";
 
 /**
  * Регрессия: без таймаута зависший backend оставлял интерфейс навсегда
@@ -51,6 +51,15 @@ describe("api timeouts", () => {
     await vi.advanceTimersByTimeAsync(TIMEOUTS.build + 10);
     await assertion;
   });
+
+  it("build is cancelled by the caller's signal", async () => {
+    vi.stubGlobal("fetch", vi.fn(hangingFetch));
+    const controller = new AbortController();
+    const pending = buildDemoPlan({ contractor_id: "mup" }, controller.signal);
+    const assertion = expect(pending).rejects.toThrow(/отменён/);
+    controller.abort();
+    await assertion;
+  });
 });
 
 describe("api happy path", () => {
@@ -60,14 +69,36 @@ describe("api happy path", () => {
     await expect(fetchHealth()).resolves.toMatchObject({ status: "ok" });
   });
 
-  it("build returns null when the backend answers without a plan", async () => {
+  it("engine selector treats string engines as available", () => {
+    expect(
+      engineOptions({
+        status: "ok",
+        api_version: "1",
+        default_engine: "swgi",
+        engines: ["swgi", { name: "hgs", available: false, reason: "нет бинарника" }],
+      }),
+    ).toEqual([
+      { name: "swgi", available: true },
+      { name: "hgs", available: false, reason: "нет бинарника" },
+    ]);
+  });
+
+  it("build rejects when the backend answers without a plan", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ ok: true })));
-    await expect(buildDemoPlan({ contractor_id: "mup" })).resolves.toBeNull();
+    await expect(buildDemoPlan({ contractor_id: "mup" })).rejects.toThrow(/не вернул план/);
   });
 
   it("build surfaces the backend error message", async () => {
     vi.stubGlobal("fetch", vi.fn(async () =>
       jsonResponse({ ok: false, error: { message: "подрядчик не найден" } }, 404)));
     await expect(buildDemoPlan({ contractor_id: "nope" })).rejects.toThrow("подрядчик не найден");
+  });
+
+  it("build surfaces a copyable request_id from the error payload", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      jsonResponse({ ok: false, error: { message: "внутренняя ошибка", request_id: "req-42" } }, 500)));
+    const error = await buildDemoPlan({ contractor_id: "mup" }).catch((value: unknown) => value);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).requestId).toBe("req-42");
   });
 });

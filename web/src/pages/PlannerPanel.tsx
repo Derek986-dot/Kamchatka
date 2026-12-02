@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@gravity-ui/uikit";
-import type { Contractor, LonLatBbox } from "../api";
+import { ApiError, engineOptions, type Contractor, type Health, type LonLatBbox } from "../api";
 import { classLabel, fmtDateTime, fmtDuration, planStats, plural, workStreets, type Vehicle } from "../demo";
 import { draftSignature, type PlannerBuildParams, type ShiftHistoryEntry } from "../params";
 
@@ -8,14 +8,25 @@ type Phase = "idle" | "building" | "done" | "error";
 
 interface Props {
   contractors: Contractor[];
+  health: Health | null;
   vehicles: Vehicle[];
   shiftStart: string;
   initialBbox?: string[] | null;
   initialParams: PlannerBuildParams | null;
   builtSignature: string | null;
   onShiftStartChange: (value: string) => void;
-  onBuild: (params: PlannerBuildParams, signature: string) => Promise<string>;
-  onImportExcel: (file: File, params: PlannerBuildParams, signature: string) => Promise<string>;
+  onBuild: (
+    params: PlannerBuildParams,
+    signature: string,
+    signal?: AbortSignal,
+  ) => Promise<string>;
+  onImportExcel: (
+    file: File,
+    params: PlannerBuildParams,
+    signature: string,
+    signal?: AbortSignal,
+  ) => Promise<string>;
+  onError: (error: unknown) => void;
   onParamsChange: (signature: string) => void;
   rebuildToken: number;
   onRebuild: () => void;
@@ -30,11 +41,11 @@ interface Props {
 }
 
 const DEFAULT_DISTRICT: LonLatBbox = [158.453, 52.889, 158.833, 53.177];
-const PRODUCT_ENGINE = "swgi";
 const BBOX_HINTS = ["Запад (min lon)", "Юг (min lat)", "Восток (max lon)", "Север (max lat)"];
 
 export function PlannerPanel({
   contractors,
+  health,
   vehicles,
   shiftStart,
   initialBbox,
@@ -43,6 +54,7 @@ export function PlannerPanel({
   onShiftStartChange,
   onBuild,
   onImportExcel,
+  onError,
   onParamsChange,
   rebuildToken,
   onRebuild,
@@ -57,9 +69,21 @@ export function PlannerPanel({
 }: Props) {
   const [contractorId, setContractorId] = useState(contractors[0]?.id ?? "");
   const [snow, setSnow] = useState(initialParams?.snow ?? 8);
+  const engines = useMemo(() => engineOptions(health), [health]);
+  const defaultEngine = health?.default_engine ?? engines.find((item) => item.available)?.name ?? "";
+  const [engine, setEngine] = useState(initialParams?.engine ?? "");
   const [phase, setPhase] = useState<Phase>("idle");
   const [excelPhase, setExcelPhase] = useState<Phase>("idle");
   const [message, setMessage] = useState<string | null>(null);
+  const [requestId, setRequestId] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  // Движок по умолчанию приходит из /api/health после загрузки страницы.
+  useEffect(() => {
+    setEngine((value) => value || defaultEngine);
+  }, [defaultEngine]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const current = contractors.find((item) => item.id === contractorId) ?? contractors[0];
   const [bbox, setBbox] = useState<string[]>(() =>
@@ -78,7 +102,7 @@ export function PlannerPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current]);
 
-  const signature = draftSignature(contractorId, bbox, snow, PRODUCT_ENGINE, shiftStart);
+  const signature = draftSignature(contractorId, bbox, snow, engine, shiftStart);
   useEffect(() => {
     onParamsChange(signature);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -92,6 +116,7 @@ export function PlannerPanel({
     setContractorId(initialParams.contractorId);
     setBbox(initialParams.bbox.map(String));
     setSnow(initialParams.snow);
+    if (initialParams.engine) setEngine(initialParams.engine);
   }, [initialParams, builtSignature]);
 
   const chooseContractor = (id: string) => {
@@ -100,6 +125,12 @@ export function PlannerPanel({
     if (next) setBbox(next.district.map(String));
     setPhase("idle");
     setMessage(null);
+  };
+
+  const reportError = (error: unknown, prefix: string) => {
+    setMessage(prefix + (error instanceof Error ? error.message : String(error)));
+    setRequestId(error instanceof ApiError ? error.requestId ?? null : null);
+    onError(error);
   };
 
   const build = async () => {
@@ -111,34 +142,49 @@ export function PlannerPanel({
     ) {
       setPhase("error");
       setMessage("Проверьте район: запад < восток и юг < север.");
+      setRequestId(null);
       return;
     }
+    const controller = new AbortController();
+    abortRef.current = controller;
     setPhase("building");
     setExcelPhase("idle");
     setMessage(null);
+    setRequestId(null);
     try {
       const summary = await onBuild(
         {
           contractorId: contractorId || current?.id || "",
           bbox: numbers as LonLatBbox,
           snow,
-          engine: PRODUCT_ENGINE,
+          engine,
           shiftStart,
         },
         signature,
+        controller.signal,
       );
       setPhase("done");
       setMessage(summary);
     } catch (error) {
-      setPhase("error");
-      setMessage("Ошибка: " + (error instanceof Error ? error.message : String(error)));
+      if (controller.signal.aborted) {
+        setPhase("idle");
+        setMessage("Сборка отменена");
+      } else {
+        setPhase("error");
+        reportError(error, "Ошибка: ");
+      }
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
     }
   };
 
   const importExcel = async (file: File) => {
+    const controller = new AbortController();
+    abortRef.current = controller;
     setExcelPhase("building");
     setPhase("idle");
     setMessage(null);
+    setRequestId(null);
     try {
       const summary = await onImportExcel(
         file,
@@ -146,17 +192,33 @@ export function PlannerPanel({
           contractorId: contractorId || current?.id || "",
           bbox: bbox.map(Number) as LonLatBbox,
           snow,
-          engine: PRODUCT_ENGINE,
+          engine,
           shiftStart,
         },
         signature,
+        controller.signal,
       );
       setExcelPhase("done");
       setMessage(summary);
     } catch (error) {
-      setExcelPhase("error");
-      setMessage("Ошибка Excel: " + (error instanceof Error ? error.message : String(error)));
+      if (controller.signal.aborted) {
+        setExcelPhase("idle");
+        setMessage("Импорт Excel отменён");
+      } else {
+        setExcelPhase("error");
+        reportError(error, "Ошибка Excel: ");
+      }
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
     }
+  };
+
+  const cancel = () => {
+    abortRef.current?.abort();
+  };
+
+  const copyRequestId = (value: string) => {
+    void navigator.clipboard?.writeText(value).catch(() => undefined);
   };
 
   const messagePhase = excelPhase !== "idle" ? excelPhase : phase;
@@ -285,13 +347,44 @@ export function PlannerPanel({
         </label>
         <div className="field grow">
           <span>Движок</span>
-          <b className="readonly-value">HGS</b>
+          <select
+            value={engine}
+            onChange={(event) => {
+              setEngine(event.target.value);
+              setPhase("idle");
+              setRequestId(null);
+            }}
+            disabled={!engines.length}
+            aria-label="Движок планирования"
+            title={engines.length ? undefined : "Список движков придёт из /api/health"}
+          >
+            {engines.length === 0 && (
+              <option value="">{health ? "Нет доступных движков" : "Загрузка движков…"}</option>
+            )}
+            {engines.map((item) => (
+              <option
+                key={item.name}
+                value={item.name}
+                disabled={!item.available}
+              >
+                {item.available
+                  ? item.name
+                  : `${item.name} — недоступен${item.reason ? `: ${item.reason}` : ""}`}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
       <Button view="action" size="l" width="max" loading={phase === "building"} onClick={build}>
         {phase === "building" ? "Считаем план…" : "Спроектировать маршруты"}
       </Button>
+
+      {(phase === "building" || excelPhase === "building") && (
+        <Button view="outlined" size="l" width="max" onClick={cancel}>
+          Отменить расчёт
+        </Button>
+      )}
 
       {stale && (
         <div className="stale-inline">
@@ -309,6 +402,15 @@ export function PlannerPanel({
           aria-live={messagePhase === "error" ? "assertive" : "polite"}
         >
           {message}
+          {requestId && (
+            <div className="request-id">
+              <span>request_id:</span>
+              <code>{requestId}</code>
+              <button type="button" onClick={() => copyRequestId(requestId)}>
+                Копировать
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -326,7 +428,7 @@ export function PlannerPanel({
               <div className="history-main">
                 <b>{entry.contractorName ?? "—"}</b>
                 <small>
-                  {fmtDateTime(entry.params.shiftStart)} · HGS · снег {entry.params.snow} см
+                  {fmtDateTime(entry.params.shiftStart)} · {entry.params.engine || "—"} · снег {entry.params.snow} см
                 </small>
               </div>
               <button type="button" onClick={() => onRestoreHistory(entry)}>

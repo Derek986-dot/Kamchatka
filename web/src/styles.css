@@ -224,6 +224,14 @@ body {
   transform: translateX(-50%); padding: 10px 14px; border-radius: 10px;
   background: #211f1c; color: #fff; font-size: 12px; box-shadow: var(--shadow);
 }
+.toast-error { display: flex; flex-direction: column; gap: 4px; max-width: min(560px, 92vw); background: #7f1d1d; }
+.toast-request, .request-id { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; }
+.toast-request code, .request-id code { padding: 1px 5px; border-radius: 5px; background: rgba(255, 255, 255, 0.16); }
+.toast-request button, .request-id button {
+  padding: 1px 8px; border: 1px solid currentColor; border-radius: 6px;
+  background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.request-id { margin-top: 6px; }
 
 .maplibregl-ctrl-top-right { margin-top: 14px; margin-right: 14px; }
 

@@ -93,9 +93,9 @@ python -m shiftplan.cli serve --host 127.0.0.1 --port 8080 --engine swgi
 ```
 
 - API: `http://127.0.0.1:8080/api/health` (контракт — [`api.md`](api.md)).
-- Собранная SPA: `http://127.0.0.1:8080/` (сервер отдаёт `web/dist`, иначе
-  `frontend/index.html`).
-- Движок по умолчанию — `swgi`; `SHIFTPLAN_API_ENGINE` переопределяет.
+- Собранная SPA: `http://127.0.0.1:8080/` (сервер отдаёт `web/dist`;
+  если SPA не собрана — `503` с подсказкой).
+- Движок по умолчанию — `swgi`; `SNEGOPLAN_DEFAULT_ENGINE` переопределяет.
 - Сервер слушает только localhost; наружу не выставлять
   (см. [`adr/0003-localhost-deployment.md`](adr/0003-localhost-deployment.md)).
 

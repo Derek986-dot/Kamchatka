@@ -21,7 +21,7 @@ Refs: #<issue>
 
 - [ ] acceptance-критерии задачи выполнены
 - [ ] тесты/CI зелёные (`pytest -m "not requires_hgs"`, node-тесты)
-- [ ] контракты обновлены (`docs/API.md`, `data/README.md`, `backend/README.md`)
+- [ ] контракты обновлены (`docs/API.md`, `docs/openapi.json`, `data/README.md`)
 - [ ] нет секретов и производных файлов (`out/`, `__pycache__`, `*.egg-info`)
 - [ ] ветка от актуальной трек-ветки, история без лишних merge-коммитов
 

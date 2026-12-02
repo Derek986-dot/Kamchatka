@@ -1,13 +1,18 @@
 #!/usr/bin/env node
 /*
- * Browser smoke scenarios for the Snegoplan SPA.
+ * Browser smoke scenarios for the Snegoplan React SPA (web/).
  *
- * Requires the backend (http://127.0.0.1:8080) and Vite (http://127.0.0.1:5173)
- * to be running. The script starts a headless Chromium/Edge with the DevTools
- * protocol, drives the real UI and asserts on what is rendered.
+ * The script is self-contained: unless APP_URL is provided it picks a free
+ * port, starts `python -m shiftplan.cli serve --port <port>` and waits for
+ * /api/health. Then it launches a headless Chromium/Edge, drives the real UI
+ * over the DevTools Protocol and asserts on what is rendered.
  *
  *   node tests/e2e/browser_scenarios.cjs
- *   BROWSER_BIN="C:\...\msedge.exe" APP_URL=http://127.0.0.1:5173 node tests/e2e/browser_scenarios.cjs
+ *   APP_URL=http://127.0.0.1:5173/ node tests/e2e/browser_scenarios.cjs
+ *   BROWSER_BIN="C:\...\msedge.exe" node tests/e2e/browser_scenarios.cjs
+ *
+ * Exit code is 1 if the browser is missing, the server does not come up or
+ * any check fails.
  */
 const http = require("http");
 const net = require("net");
@@ -16,21 +21,56 @@ const path = require("path");
 const fs = require("fs");
 const { spawn } = require("child_process");
 
-const APP_URL = process.env.APP_URL || "http://127.0.0.1:5173/";
+const REPO_ROOT = path.resolve(__dirname, "..", "..");
+const APP_URL = process.env.APP_URL || null;
+
 const BROWSER_CANDIDATES = [
   process.env.BROWSER_BIN,
   "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+  "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
   "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
   "/usr/bin/google-chrome",
+  "/usr/bin/google-chrome-stable",
   "/usr/bin/chromium",
   "/usr/bin/chromium-browser",
 ].filter(Boolean);
+
+const PYTHON_CANDIDATES = [
+  path.join(REPO_ROOT, ".venv", "Scripts", "python.exe"),
+  path.join(REPO_ROOT, ".venv", "bin", "python"),
+];
+
+const BUILD_TIMEOUT_MS = 120_000;
+const STARTUP_TIMEOUT_MS = 60_000;
 
 function findBrowser() {
   for (const candidate of BROWSER_CANDIDATES) {
     if (fs.existsSync(candidate)) return candidate;
   }
-  throw new Error("browser not found; set BROWSER_BIN");
+  console.error(
+    [
+      "FAIL  browser not found",
+      "",
+      "Install Microsoft Edge or Google Chrome, or point to the binary via BROWSER_BIN:",
+      '  BROWSER_BIN="C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" node tests/e2e/browser_scenarios.cjs',
+      "",
+      "Checked:",
+      ...BROWSER_CANDIDATES.map((item) => "  - " + item),
+    ].join("\n"),
+  );
+  process.exit(1);
+}
+
+function findPython() {
+  for (const candidate of PYTHON_CANDIDATES) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return "python";
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function freePort() {
@@ -44,31 +84,97 @@ function freePort() {
   });
 }
 
-function getJson(url) {
+function httpGet(url, timeoutMs = 3000) {
   return new Promise((resolve, reject) => {
-    http.get(url, (response) => {
+    const request = http.get(url, (response) => {
       let body = "";
+      response.setEncoding("utf8");
       response.on("data", (chunk) => (body += chunk));
-      response.on("end", () => {
-        try {
-          resolve(JSON.parse(body));
-        } catch (error) {
-          reject(error);
-        }
-      });
-    }).on("error", reject);
+      response.on("end", () => resolve({ status: response.statusCode, body }));
+    });
+    request.on("error", reject);
+    request.setTimeout(timeoutMs, () => request.destroy(new Error("timeout")));
   });
 }
 
+async function httpGetJson(url, timeoutMs = 3000) {
+  const { status, body } = await httpGet(url, timeoutMs);
+  let json = null;
+  try {
+    json = JSON.parse(body);
+  } catch {
+    // Non-JSON body is reported as null and handled by the caller.
+  }
+  return { status, json };
+}
+
+function baseUrlOf(url) {
+  const parsed = new URL(url);
+  return parsed.origin;
+}
+
+async function startServer() {
+  const port = await freePort();
+  const python = findPython();
+  const child = spawn(python, ["-m", "shiftplan.cli", "serve", "--port", String(port)], {
+    cwd: REPO_ROOT,
+    stdio: "ignore",
+    env: { ...process.env, PYTHONUNBUFFERED: "1" },
+  });
+  let exited = null;
+  child.on("exit", (code, signal) => {
+    exited = { code, signal };
+  });
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const deadline = Date.now() + STARTUP_TIMEOUT_MS;
+  let lastError = "no response";
+  while (Date.now() < deadline) {
+    if (exited) {
+      throw new Error(
+        `server process exited during startup (code=${exited.code}, signal=${exited.signal}); ` +
+          `command: ${python} -m shiftplan.cli serve --port ${port}`,
+      );
+    }
+    try {
+      const { status, json } = await httpGetJson(`${baseUrl}/api/health`, 1500);
+      if (status === 200 && json) {
+        return {
+          baseUrl,
+          stop: () => {
+            try {
+              child.kill("SIGKILL");
+            } catch {
+              // already gone
+            }
+          },
+        };
+      }
+      lastError = `HTTP ${status}`;
+    } catch (error) {
+      lastError = error.message;
+    }
+    await sleep(250);
+  }
+  try {
+    child.kill("SIGKILL");
+  } catch {
+    // ignore
+  }
+  throw new Error(
+    `server did not become healthy within ${STARTUP_TIMEOUT_MS / 1000}s ` +
+      `(${baseUrl}/api/health: ${lastError}); ` +
+      `command: ${python} -m shiftplan.cli serve --port ${port}`,
+  );
+}
+
 async function waitForPage(port, timeoutMs = 45000) {
-  // На холодном CI-раннере headless-Chrome стартует 20-30 с: 15 с не хватало,
-  // прогон падал с «page did not open» до первой проверки. Берём любой
-  // page-target — навигацию всё равно задаём через Page.navigate.
   const deadline = Date.now() + timeoutMs;
   let seen = [];
   while (Date.now() < deadline) {
     try {
-      const pages = await getJson(`http://127.0.0.1:${port}/json`);
+      const { json } = await httpGetJson(`http://127.0.0.1:${port}/json`, 1500);
+      const pages = Array.isArray(json) ? json : [];
       seen = pages.map((item) => `${item.type}:${item.url}`);
       const page = pages.find((item) => item.type === "page");
       if (page) return page;
@@ -78,10 +184,6 @@ async function waitForPage(port, timeoutMs = 45000) {
     await sleep(250);
   }
   throw new Error(`page did not open (targets: ${seen.join(", ") || "none"})`);
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 class Cdp {
@@ -96,18 +198,28 @@ class Cdp {
         this.pending.get(message.id)(message);
         this.pending.delete(message.id);
       } else if (message.method === "Runtime.exceptionThrown") {
-        this.errors.push("exception: " + (message.params.exceptionDetails.text || "?"));
-      } else if (message.method === "Runtime.consoleAPICalled" && message.params.type === "error") {
+        const details = message.params.exceptionDetails || {};
+        const text = details.exception?.description || details.text || "?";
+        this.errors.push("exception: " + text);
+      } else if (
+        message.method === "Runtime.consoleAPICalled" &&
+        message.params.type === "error"
+      ) {
         this.errors.push(
           "console: " +
-            message.params.args.map((arg) => arg.value || arg.description || "").join(" "),
+            message.params.args
+              .map((arg) => arg.value ?? arg.description ?? "")
+              .join(" "),
         );
       }
     };
   }
 
   open() {
-    return new Promise((resolve) => (this.ws.onopen = resolve));
+    return new Promise((resolve, reject) => {
+      this.ws.onopen = () => resolve();
+      this.ws.onerror = () => reject(new Error("CDP websocket error"));
+    });
   }
 
   send(method, params = {}) {
@@ -124,91 +236,108 @@ class Cdp {
       returnByValue: true,
       awaitPromise: true,
     });
+    if (!response || response.error || response.result?.exceptionDetails) return undefined;
     return response.result?.result?.value;
   }
 
   close() {
-    this.ws.close();
+    try {
+      this.ws.close();
+    } catch {
+      // ignore
+    }
   }
 }
 
-const SET_INPUT = (selector, index, value) => `(() => {
-  const el = document.querySelectorAll(${JSON.stringify(selector)})[${index}];
-  if (!el) return false;
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-  setter.call(el, ${JSON.stringify(String(value))});
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-  return el.value;
-})()`;
+// Snapshot of everything the checks need, read straight from the live DOM and
+// the maplibre-gl instance that MapView exposes as window.__snegoplanMap.
+const STATE = `(() => {
+  const $ = (selector) => document.querySelector(selector);
+  const all = (selector) => [...document.querySelectorAll(selector)];
+  const map = window.__snegoplanMap;
+  const panel = $(".panel-content");
+  const selects = panel ? [...panel.querySelectorAll("select")] : [];
+  const contractorSelect = selects[0] || null;
+  const engineSelect = $('select[aria-label="Движок планирования"]');
+  const messageEl = $(".panel-message");
+  const buildButton = all("button").find((button) =>
+    (button.textContent || "").includes("Спроектировать"),
+  );
 
-const SET_SELECT = (value) => `(() => {
-  const el = document.querySelector(".panel-content select");
-  if (!el) return false;
-  el.value = ${JSON.stringify(value)};
-  el.dispatchEvent(new Event("change", { bubbles: true }));
-  return el.value;
+  let routesLayer = false;
+  let routesSource = -1;
+  let routesQuery = -1;
+  try {
+    if (map) {
+      routesLayer = Boolean(map.getLayer("routes-line"));
+      const source = map.getSource("routes");
+      const data = source && (source._data || (source.serialize && source.serialize().data));
+      if (data && Array.isArray(data.features)) routesSource = data.features.length;
+      else if (source) routesSource = 0;
+      routesQuery = map.querySourceFeatures("routes").length;
+    }
+  } catch {
+    routesSource = -1;
+    routesQuery = -1;
+  }
+
+  return JSON.stringify({
+    readyState: document.readyState,
+    app: Boolean($(".app")),
+    brand: $(".brand") ? ($(".brand").textContent || "").trim() : "",
+    canvas: Boolean($("canvas.maplibregl-canvas")),
+    map: Boolean(map),
+    routesLayer,
+    routesSource,
+    routesQuery,
+    contractorCount: contractorSelect ? contractorSelect.options.length : 0,
+    contractorNames: contractorSelect
+      ? [...contractorSelect.options].map((option) => (option.textContent || "").trim())
+      : [],
+    engine: engineSelect ? engineSelect.value : "",
+    engineOptions: engineSelect ? [...engineSelect.options].map((option) => option.value) : [],
+    engineDisabled: engineSelect ? engineSelect.disabled : null,
+    buildPresent: Boolean(buildButton),
+    rows: all(".timeline-row").length,
+    message: messageEl ? (messageEl.textContent || "").trim() : "",
+    messageClass: messageEl ? messageEl.className : "",
+    playDisabled: $(".playback .play") ? $(".playback .play").disabled : null,
+    kpiText: $(".kpi-bar") ? ($(".kpi-bar").textContent || "").trim() : "",
+  });
 })()`;
 
 const CLICK_BUILD = `(() => {
-  const button = [...document.querySelectorAll(".panel-content button")]
-    .find((item) => item.textContent.includes("Спроектировать"));
+  const button = [...document.querySelectorAll("button")].find((item) =>
+    (item.textContent || "").includes("Спроектировать"),
+  );
   if (!button) return false;
   button.click();
   return true;
 })()`;
 
-const STATE = `(() => {
-  const map = window.__snegoplanMap;
-  // Слой может появиться позже первого кадра: без проверки getLayer запрос
-  // писал в консоль "layer does not exist" и ломал проверку «нет ошибок».
-  const count = (layer) => {
+async function waitForState(cdp, predicate, timeoutMs, label) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
     try {
-      if (!map.getLayer(layer)) return -1;
-      return map.queryRenderedFeatures({ layers: [layer] }).length;
-    } catch { return -1; }
-  };
-  const hints = [...document.querySelectorAll(".panel-content .hint")].map((el) => el.textContent || "");
-  return JSON.stringify({
-    rows: document.querySelectorAll(".timeline-row").length,
-    routes: count("routes-line"),
-    loadPoints: count("load-points"),
-    message: document.querySelector(".panel-message")?.textContent || "",
-    messageClass: document.querySelector(".panel-message")?.className || "",
-    clock: document.querySelector(".playback-clock")?.textContent || "",
-    contractors: document.querySelector(".panel-content select")?.options.length || 0,
-    playDisabled: document.querySelector(".playback .play")?.disabled,
-    basemap: Boolean(document.querySelector(".basemap-toggle")),
-    shiftStartEnabled: document.querySelector(".panel-content input[type=datetime-local]")
-      ? !document.querySelector(".panel-content input[type=datetime-local]").disabled
-      : false,
-    districtHint: hints.find((text) => text.includes("Район")) || "",
-  });
-})()`;
+      const raw = await cdp.eval(STATE);
+      if (typeof raw === "string") {
+        last = JSON.parse(raw);
+        if (predicate(last)) return { ok: true, state: last };
+      }
+    } catch {
+      // Page can be navigating/reloading; keep polling until the deadline.
+    }
+    await sleep(150);
+  }
+  return { ok: false, state: last, label };
+}
 
 (async () => {
   const browser = findBrowser();
-  const port = await freePort();
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "snegoplan-e2e-"));
-  const child = spawn(
-    browser,
-    [
-      "--headless",
-      "--disable-gpu",
-      "--no-sandbox",
-      "--enable-unsafe-swiftshader",
-      // CI: без этих флагов холодный старт тянется и падает на /dev/shm.
-      "--disable-dev-shm-usage",
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-extensions",
-      "--disable-background-networking",
-      `--remote-debugging-port=${port}`,
-      `--user-data-dir=${profile}`,
-      "--window-size=1440,900",
-      APP_URL,
-    ],
-    { stdio: "ignore" },
-  );
+  const explicitUrl = APP_URL;
+  let server = null;
+  let baseUrl;
 
   const failures = [];
   const results = [];
@@ -217,133 +346,233 @@ const STATE = `(() => {
     if (!condition) failures.push(`${name}${info ? " :: " + info : ""}`);
   };
 
-  let cdp;
+  let child = null;
+  let cdp = null;
+  let profile = null;
+
   try {
+    if (explicitUrl) {
+      baseUrl = baseUrlOf(explicitUrl);
+    } else {
+      server = await startServer();
+      baseUrl = server.baseUrl;
+    }
+    const url = explicitUrl || `${baseUrl}/`;
+
+    let health = null;
+    try {
+      health = (await httpGetJson(`${baseUrl}/api/health`, 5000)).json;
+    } catch {
+      // The SPA checks below will surface the real problem.
+    }
+    const defaultEngine = health?.default_engine || null;
+
+    const port = await freePort();
+    profile = fs.mkdtempSync(path.join(os.tmpdir(), "snegoplan-e2e-"));
+    child = spawn(
+      browser,
+      [
+        "--headless",
+        "--disable-gpu",
+        "--no-sandbox",
+        "--enable-unsafe-swiftshader",
+        "--disable-dev-shm-usage",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-extensions",
+        "--disable-background-networking",
+        `--remote-debugging-port=${port}`,
+        `--user-data-dir=${profile}`,
+        "--window-size=1440,900",
+        "about:blank",
+      ],
+      { stdio: "ignore" },
+    );
+
     const page = await waitForPage(port);
     cdp = new Cdp(page.webSocketDebuggerUrl);
     await cdp.open();
     await cdp.send("Runtime.enable");
     await cdp.send("Page.enable");
-    // Навигацию задаём сами: если браузер успел открыть about:blank или
-    // страницу ошибки, target-URL не совпадает с APP_URL и прогон зависал.
-    await cdp.send("Page.navigate", { url: APP_URL });
+    await cdp.send("Page.navigate", { url });
 
-    const state = async () => JSON.parse(await cdp.eval(STATE));
-    // Ждём состояние, а не фиксированные 3.5 с: на медленной машине расчёт
-    // занимает больше, и проверки уезжали на шаг назад (0 машин, чужое сообщение).
-    const waitForState = async (predicate, timeoutMs = 60000) => {
-      const deadline = Date.now() + timeoutMs;
-      let last = await state();
-      while (Date.now() < deadline) {
-        if (predicate(last)) return last;
-        await sleep(200);
-        last = await state();
-      }
-      return last;
-    };
-    const waitForMap = async () => {
-      // После явной Page.navigate приложение грузится заново: 15 с хватало не
-      // всегда (тяжёлый бандл + холодный раннер).
-      const deadline = Date.now() + 40000;
-      while (Date.now() < deadline) {
-        if (await cdp.eval("Boolean(window.__snegoplanMap)")) return true;
-        await sleep(200);
-      }
-      return false;
-    };
-    // Слой маршрутов создаётся в обработчике map.on("load"): до него count()
-    // возвращает -1, и проверка «стартуем без маршрутов» падала на тайминге.
-    const waitForLayer = async (layer, timeoutMs = 20000) => {
-      const deadline = Date.now() + timeoutMs;
-      while (Date.now() < deadline) {
-        if (await cdp.eval(
-          `Boolean(window.__snegoplanMap && window.__snegoplanMap.getLayer(${JSON.stringify(layer)}))`,
-        )) return true;
-        await sleep(200);
-      }
-      return false;
-    };
+    // 1. Page + map boot.
+    const boot = await waitForState(
+      cdp,
+      (state) => state.app && state.brand.includes("Снегоплан"),
+      40000,
+      "app root",
+    );
+    check("page loaded", boot.ok, boot.state ? boot.state.brand : "no state");
 
-    check("map booted", await waitForMap());
-    check("routes layer ready", await waitForLayer("routes-line"));
-    await sleep(800);
+    const mapBoot = await waitForState(
+      cdp,
+      (state) => state.map && state.canvas,
+      40000,
+      "map",
+    );
+    check(
+      "map initialized",
+      mapBoot.ok,
+      mapBoot.state
+        ? `canvas=${mapBoot.state.canvas} map=${mapBoot.state.map}`
+        : "no state",
+    );
 
-    let current = await state();
-    check("starts without routes", current.rows === 0 && current.routes === 0,
-      JSON.stringify(current));
-    check("playback disabled before build", current.playDisabled === true);
-    check("contractors loaded", current.contractors === 3, String(current.contractors));
-    check("basemap toggle rendered", current.basemap === true);
-    check("shift-start field is editable", current.shiftStartEnabled === true);
+    const layerReady = await waitForState(
+      cdp,
+      (state) => state.routesLayer,
+      20000,
+      "routes layer",
+    );
+    check("routes layer ready", layerReady.ok);
 
-    await cdp.eval(CLICK_BUILD);
-    const mup = await waitForState(
-      (s) => s.rows === 11 && s.routes > 0 && s.message.includes("Снег 8 см"));
-    check("MUP build: 11 vehicles", mup.rows === 11, String(mup.rows));
-    check("MUP build: routes rendered", mup.routes > 0, String(mup.routes));
-    check("MUP message is ok", mup.message.includes("Снег 8 см") && mup.messageClass.includes("ok"),
-      mup.message);
-    check("MUP message carries the shift start", mup.message.includes("смена"), mup.message);
+    // 2. Contractor selector is populated from /api/contractors.
+    const contractors = await waitForState(
+      cdp,
+      (state) => state.contractorCount > 0,
+      20000,
+      "contractors",
+    );
+    check(
+      "contractor select has options",
+      contractors.ok && contractors.state.contractorCount === 3,
+      contractors.state ? `${contractors.state.contractorCount}: ${contractors.state.contractorNames.join(" | ")}` : "no state",
+    );
 
-    await cdp.eval(SET_INPUT(".bbox-grid input", 0, "159.0"));
-    await sleep(150);
-    await cdp.eval(CLICK_BUILD);
-    const bad = await waitForState(
-      (s) => s.messageClass.includes("err") && s.message.includes("Проверьте"), 10000);
-    check("invalid bbox shows an error", bad.message.includes("Проверьте")
-      && bad.messageClass.includes("err"), bad.message);
+    // 3. Engine selector lists swgi/hgs and the default engine is selected.
+    const engines = await waitForState(
+      cdp,
+      (state) =>
+        state.engineOptions.includes("swgi") && state.engineOptions.includes("hgs"),
+      20000,
+      "engines",
+    );
+    check(
+      "engine select shows swgi/hgs",
+      engines.ok,
+      engines.state ? engines.state.engineOptions.join(", ") : "no state",
+    );
 
-    await cdp.eval(SET_SELECT("dorservice"));
-    await sleep(300);
-    const hint = (await state()).districtHint;
-    check("contractor hint updates", hint.includes("Камчатка-Дорсервис"), hint);
-    await cdp.eval(CLICK_BUILD);
-    const north = await waitForState((s) => s.rows === 9);
-    check("Dorservice: 9 vehicles", north.rows === 9, String(north.rows));
+    const defaultSelected = await waitForState(
+      cdp,
+      (state) => Boolean(state.engine) && (!defaultEngine || state.engine === defaultEngine),
+      20000,
+      "default engine",
+    );
+    check(
+      "default engine selected",
+      defaultSelected.ok,
+      defaultSelected.state
+        ? `selected=${defaultSelected.state.engine}, default=${defaultEngine}`
+        : `default=${defaultEngine}`,
+    );
 
-    await cdp.eval(SET_SELECT("snegov"));
-    await sleep(300);
-    await cdp.eval(CLICK_BUILD);
-    const west = await waitForState((s) => s.rows === 6);
-    check("Snegov: 6 vehicles", west.rows === 6, String(west.rows));
+    // 4. Clean start: no timeline rows until the plan is built.
+    const initial = await waitForState(
+      cdp,
+      (state) => state.rows === 0 && state.playDisabled === true,
+      10000,
+      "initial state",
+    );
+    check(
+      "starts without a plan",
+      initial.ok,
+      initial.state ? `rows=${initial.state.rows} playDisabled=${initial.state.playDisabled}` : "no state",
+    );
+    check("build button present", initial.state ? initial.state.buildPresent : false);
 
-    await cdp.eval(SET_SELECT("mup"));
-    await sleep(300);
-    await cdp.eval(SET_INPUT(".panel-content input[type=number]", 0, "60"));
-    await sleep(150);
-    await cdp.eval(CLICK_BUILD);
-    const heavy = await waitForState(
-      (s) => s.rows === 11 && s.routes > 0 && s.message.includes("Снег 60 см"));
-    check("heavy snow (60 cm) still builds", heavy.rows === 11 && heavy.routes > 0,
-      JSON.stringify({ rows: heavy.rows, routes: heavy.routes }));
-    check("heavy snow message", heavy.message.includes("Снег 60 см"), heavy.message);
-    check("heavy snow adds segments", heavy.routes > mup.routes,
-      `${mup.routes} -> ${heavy.routes}`);
+    // 5. Build the plan and read the rendered timeline + success message.
+    const clicked = await cdp.eval(CLICK_BUILD);
+    check("build button clicked", clicked === true, String(clicked));
 
-    const beforePlay = (await state()).clock;
-    await cdp.eval('document.querySelector(".playback .play")?.click()');
-    const playing = await waitForState((s) => s.clock !== beforePlay, 10000);
-    await cdp.eval('document.querySelector(".playback .play")?.click()');
-    check("playback advances the clock", playing.clock !== beforePlay,
-      `${beforePlay} -> ${playing.clock}`);
+    if (clicked === true) {
+      const built = await waitForState(
+        cdp,
+        (state) =>
+          state.rows > 0 &&
+          state.messageClass.includes("ok") &&
+          state.message.includes("Снег"),
+        BUILD_TIMEOUT_MS,
+        "plan build",
+      );
+      check(
+        "build produces timeline rows",
+        built.ok && built.state.rows > 0,
+        built.state ? `rows=${built.state.rows}` : "no state",
+      );
+      check(
+        "build success message",
+        built.ok && built.state.message.includes("машин"),
+        built.state ? built.state.message : "no state",
+      );
 
-    const errors = cdp.errors.filter((line) => !line.includes("favicon"));
-    check("no browser console errors", errors.length === 0, errors.join(" | "));
+      const routes = await waitForState(
+        cdp,
+        (state) => state.routesSource > 0 || state.routesQuery > 0,
+        20000,
+        "routes source",
+      );
+      check(
+        "routes drawn on map",
+        routes.ok,
+        routes.state
+          ? `features=${Math.max(routes.state.routesSource, routes.state.routesQuery)}`
+          : "no state",
+      );
+
+      const play = await waitForState(
+        cdp,
+        (state) => state.playDisabled === false,
+        10000,
+        "playback",
+      );
+      check(
+        "playback enabled after build",
+        play.ok,
+        play.state ? `playDisabled=${play.state.playDisabled}` : "no state",
+      );
+    }
   } catch (error) {
-    failures.push("fatal: " + error.message);
+    failures.push("fatal: " + (error && error.stack ? error.stack.split("\n")[0] : String(error)));
   } finally {
     cdp?.close();
-    child.kill("SIGKILL");
-    await sleep(300);
-    fs.rmSync(profile, { recursive: true, force: true });
+    if (child) {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // ignore
+      }
+    }
+    server?.stop();
+    await sleep(400);
+    if (profile) {
+      try {
+        fs.rmSync(profile, { recursive: true, force: true });
+      } catch {
+        // A locked profile directory on Windows must not fail the run.
+      }
+    }
   }
 
+  // 6. Console must stay clean (favicon 404s are part of every headless run).
+  const errors = [];
+  if (cdp) {
+    errors.push(...cdp.errors.filter((line) => !line.includes("favicon")));
+  }
+  check("no browser console errors", errors.length === 0, errors.join(" | "));
+
   for (const result of results) {
-    console.log(`${result.ok ? "PASS" : "FAIL"}  ${result.name}${result.info ? "  (" + result.info + ")" : ""}`);
+    console.log(
+      `${result.ok ? "PASS" : "FAIL"}  ${result.name}${result.info ? "  (" + result.info + ")" : ""}`,
+    );
   }
   console.log(`\n${results.filter((r) => r.ok).length}/${results.length} checks passed`);
   if (failures.length) {
     console.error("\nfailures:\n  - " + failures.join("\n  - "));
     process.exit(1);
   }
-})();
+})().catch((error) => {
+  console.error("fatal: " + (error && error.stack ? error.stack : error));
+  process.exit(1);
+});

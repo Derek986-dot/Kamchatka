@@ -119,16 +119,16 @@ rollback.
 data/maps/graph_city_data.js + data/examples/*.json
         │
         ▼
-backend/city_map.py            граф + сценарий → input.json
+src/shiftplan/domain/city_map.py   граф + сценарий → input.json
         │
         ▼
-backend/shiftplan              model → router → tasks → plows/SWGI или HGS
-        │                      → loading → plan.json (+ snapshot)
+src/shiftplan               model → router → tasks → plows/SWGI или HGS
+        │                  → loading → plan.json (+ snapshot)
         ▼
-backend/api/server.py          /api/health|maps|examples|plan|city/adapt
+src/shiftplan/api           FastAPI: /api/health|maps|examples|plan|build|city/adapt
         │
         ▼
-frontend/                      диспетчерская + canvas-карта города
+web/                        React SPA: диспетчерская + MapLibre-карта
 ```
 
 Аналитика — отдельная ветка конвейера:
@@ -147,7 +147,7 @@ calibration.fit/approve        профиль + edge policy (SQLite)
 
 «Момент продукта» (из [`product/ROADMAP.md`](product/ROADMAP.md)) — M6 закрыт:
 
-1. `git clone` → `python backend/api/server.py --port 8080` → UI открывается.
+1. `git clone` → `python -m shiftplan.cli serve --port 8080` → UI открывается.
 2. Городской сценарий строит план и валидный snapshot.
 3. `pytest -q` без HGS — ноль `failed/errors`.
 4. В репозитории нет секретов, `main` защищён, стоит релизный тег.
@@ -165,31 +165,32 @@ calibration.fit/approve        профиль + edge policy (SQLite)
 ## 8. Демо за 5 минут
 
 ```bat
-:: терминал: backend + UI
-python backend/api/server.py --port 8080 --engine swgi
+:: терминал: API + SPA
+python -m shiftplan.cli serve --port 8080 --engine swgi
 :: браузер: http://127.0.0.1:8080/
 ```
 
 1. «Загрузить демовход» → «Построить маршруты»: появляются таймлайны и KPI.
 2. Вкладка «Анализ» → импорт `data/examples/gps_minimal.csv` + трекеры:
    видно факт против плана и пометки оператора.
-3. «Карта города» (`/city-map.html`): граф 39k/81k узлов и дуг, светофоры.
+3. Карта города — во вкладке SPA (`MapView` на MapLibre) рисуется bbox-срез
+   городского графа; светофоры в MVP не показываются.
 
-CLI-эквивалент:
+CLI-эквивалент (из корня репозитория, пакет установлен):
 
 ```bat
-cd backend\shiftplan
-python -m shiftplan.cli ..\..\data\examples\input.json out\plan.json --engine swgi
+python -m shiftplan.cli data\examples\input.json out\plan.json --engine swgi
 ```
 
 ## 9. Границы и ограничения
 
 - **Локальный пилот.** API слушает `127.0.0.1`, без auth; наружу не выставлять.
-- **Один расчёт за раз.** Планирование сериализуется `PLAN_LOCK`.
+- **Два одновременных расчёта.** Планирование ограничено семафором
+  `services.api_logic.PLAN_SEMAPHORE` (2); event loop не блокируется.
 - **Синтетика в демо.** `input.json` — синтетический вход, не данные города.
 - **Карта большая.** ~50 МБ граф хранится в Git LFS; без LFS —
-  `scripts/fetch_city_map.py`. SVG-карта основного UI не тянет весь город
-  (F-14), для города — `city-map.html` на canvas + Web Worker.
+  `scripts/fetch_city_map.py`. SPA не тянет весь город: `MapView` рисует
+  bbox-срез через `/api/maps/{name}?format=geojson&bbox=…` (F-14).
 - **Известный техдолг.** `docs/PROJECT_ANALYSIS.md` (F-01…F-23); ключевое:
   отзыв ключа Polza (F-01), `analytics/web.py` (F-13), SVG-карта (F-14),
   геометрия в Excel (F-09).

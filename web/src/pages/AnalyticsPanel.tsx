@@ -164,9 +164,8 @@ export function AnalyticsPanel({
         )}
       </div>
 
-      {planRef?.engine !== "hgs" && (
-        <>
-          <label className="field file-field">
+      <>
+        <label className="field file-field">
             <span>GPS (CSV / JSON)</span>
             <input
               type="file"
@@ -194,9 +193,8 @@ export function AnalyticsPanel({
             Сопоставить с планом
           </Button>
 
-          {match && <div className={`panel-message ${match.ok ? "ok" : "err"}`}>{match.text}</div>}
-        </>
-      )}
+        {match && <div className={`panel-message ${match.ok ? "ok" : "err"}`}>{match.text}</div>}
+      </>
 
       <div className={`shift-status ${closedAt ? "is-closed" : ""}`}>
         <div>
@@ -236,9 +234,6 @@ export function AnalyticsPanel({
 
       <div className="field-group" hidden={Boolean(closedAt)}>
         <span className="field-title">Отклонения ({deviations.length})</span>
-        {planRef?.engine === "hgs" && (
-          <p className="hint">Для HGS-плана GPS-разбор недоступен.</p>
-        )}
         {planRef && deviations.length > 0 && (
           <p className="hint">
             {deviationsFromGps

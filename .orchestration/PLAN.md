@@ -159,10 +159,47 @@ flowchart TD
 | Этап | Статус |
 |---|---|
 | Аудит среды | done |
-| Foundation | in progress |
-| S1 HGS | pending |
-| S2 domain | pending |
-| S3 API | pending |
-| S4 web | pending |
-| S5 docs/ops | pending |
-| Integration + QA | pending |
+| Foundation (WP0/WP1) | done |
+| S1 HGS (T2.1–T2.6, T2.8–T2.9) | done; T2.7 python + T2.12 done (C++ evaluate-mode — отдельно) |
+| S2 domain (T3.1/T3.5/T3.6) | done |
+| S3 API (WP4/WP5) | W5a/W5b/W5c done (FastAPI, routers, legacy удалён) |
+| S4 web (WP6) | W2 + W1 done (features/e2e); T6.5 удаление — W5c done |
+| S5 docs/ops (WP7/WP8) | W3 done (coverage baseline, ADR-0006, checklist, backlog) |
+| Integration + QA | done: 253 passed, coverage 67.3 %, e2e 14/14, все poe-гейты зелёные |
+
+## 8. Wave 2 — параллельные остатки ТЗ
+
+Декомпозиция того, что ещё не сделано, на непересекающиеся по файлам потоки.
+Все потоки работают в **одном** главном worktree (`.worktrees/` инструментами
+недоступны), поэтому write-scope строго разделён. Кодировщик — Qwen
+(`Polza/qwen/qwen3.5-9b`), но каждый дифф ревьюит и чинит оркестратор: Qwen 9B
+уже выдавал нерабочий код на больших задачах. Git-коммиты делает только
+оркестратор.
+
+| ID | Поток | Задачи ТЗ | Write-scope | Зависит от | Приёмка |
+|---|---|---|---|---|---|
+| W1 | SPA e2e | T6.7 | `tests/e2e/**` | W2 (DOM) | `poe e2e` (Edge найден) |
+| W2 | SPA features | T6.2 (если есть `docs/openapi.json`), T6.3, T6.4, T6.5, T6.6 | `web/**`, `docs/legacy-parity.md` (не удалять `frontend/`) | — | `npm run build`, `npm test`, `npx eslint src --max-warnings 0` |
+| W3 | Docs/gates | T7.1, T7.3, T7.4, T7.6, T8.4, T8.5 | `docs/**` (кроме `docs/algorithms/hgs*.md`, `docs/algorithms/bench-results.md`), `CONTRIBUTING.md`, `CHANGELOG.md`, `scripts/check_docs_refs.py`, `tests/unit/test_timeutil_z.py`, `.pre-commit-config.yaml`, `.github/workflows/ci.yml` | — | `poe docs-check`, YAML parse |
+| W4 | HGS quality/district | T2.7 (python objective), T2.12 (config, без правки `demo.py`) | `src/shiftplan/domain/quality.py`, `src/shiftplan/services/hgs_district.py` (new), `tests/unit/test_objective*.py`, `tests/integration/test_hgs_district.py` | HGS bin (есть) | `pytest -m requires_hgs` |
+| W5a | API skeleton | T4.2, T4.8, health-часть T4.3 | `src/shiftplan/api/**` (new), `src/shiftplan/core/config.py` (new), `scripts/openapi_check.py` (new), `docs/openapi.json` (gen), `tests/integration/test_health.py` | — | `pytest tests/integration/test_health.py`, `poe openapi-check` |
+| W5b | API routers + security | T4.1, T4.3 (остальные), T4.4–T4.6, T5.2, T5.4–T5.7, T3.2–T3.4 | `src/shiftplan/api/**`, `src/shiftplan/services/{planning,graph_store,tiles,contractors}.py` (new), `tests/integration/test_server_*.py`, `tests/contract/**`, `tests/integration/test_security.py`, `tests/integration/test_concurrency.py` | W5a | 28 портированных тестов, `openapi-check` |
+| W5c | Удаление legacy | T4.7, T6.5 (серверная часть) | удалить `legacy_server.py`, `backend/api/**`, `frontend/**`, шимы; поправить `cli.py` | W1, W2, W5b | `grep -rn "legacy_server\|PLAN_LOCK\|frontend/" src` пусто; `http.server` остаётся только в `analytics/web.py` (B-09) |
+
+### Порядок мержа
+
+`W4 → W3 → W5a → W2 → W1 → W5b → W5c` (независимые пары можно параллельно;
+W5c — последним, после зелёного e2e). Критический путь — **W5a → W5b**.
+
+### Почему W1 после W2
+
+e2e проверяет DOM SPA. W2 меняет `web/**` (селектор движков, Cancel, ESLint),
+поэтому селекторы e2e пишутся по итоговому DOM. Пока W2 идёт — W1 не запускаем.
+
+### Правила для агентов волны
+
+* Работать только в главном checkout, **не** в `.worktrees/`.
+* Не запускать `git commit/push/checkout`; не трогать `main`.
+* Не выходить за write-scope; чужие файлы — только читать.
+* Не менять `data/**`, `pyproject.toml`, `uv.lock`, `README.md` (в нём правка пользователя).
+* Verify-команду выполнить и приложить вывод в отчёте; при провале — чинить, не ослаблять тесты.

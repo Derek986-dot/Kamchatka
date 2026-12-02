@@ -5,21 +5,20 @@
 
 | Место | Что | Кто читает |
 |---|---|---|
-| `backend/shiftplan/pyproject.toml` → `[project] version` | версия пакета | pip, сборка |
-| `backend/shiftplan/shiftplan/__init__.py` → `__version__` | версия кода | `GET /api/health` → `api_version` |
+| `pyproject.toml` → `[project] version` | версия пакета | pip, сборка |
+| `src/shiftplan/__init__.py` → `__version__` | версия кода | `GET /api/health` → `version` |
 
-Синхронность проверяет тест
-`backend/shiftplan/tests/test_version.py`; расхождение — красный тест.
-`backend/api/server.py` больше не хранит свою константу: `API_VERSION` берётся
-из `shiftplan.__version__`.
+Синхронность проверяет `tests/unit/test_version.py`; расхождение — красный
+тест. `src/shiftplan/api/health.py` не хранит версию пакета: отдаёт `version`
+из `shiftplan.__version__`, а `api_version = "1"` — версия HTTP-контракта.
 
 ## Быстрый старт (одна команда)
 
 Нужен Python 3.10+ (рекомендуется 3.12). Из корня репозитория:
 
 ```bat
-pip install -e "backend/shiftplan[test]"
-python backend/api/server.py --port 8080
+pip install -e ".[dev]"
+python -m shiftplan.cli serve --port 8080
 :: открыть http://127.0.0.1:8080/
 ```
 
@@ -38,37 +37,28 @@ curl -s http://127.0.0.1:8080/api/health
    ```bat
    python -m venv .venv-release
    .venv-release\Scripts\activate
-   pip install -e "backend/shiftplan[test]"
+   pip install -e ".[dev]"
    ```
    Ожидаемо: установка без ошибок, `python -c "import shiftplan; print(shiftplan.__version__)"` печатает версию.
 
 2. **Тесты backend (без HGS).**
    ```bat
-   cd backend\shiftplan
    python -m pytest tests -q -m "not requires_hgs"
    ```
    Ожидаемо: `0 failed, 0 errors`; `requires_hgs`-тесты пропущены. HGS не обязателен
    для релиза: API по умолчанию считает SWGI.
 
-3. **Тесты frontend.**
+3. **Тесты и сборка SPA.**
    ```bat
-   cd frontend
-   node test/smoke.js
-   node test/api-smoke.js
-   node test/dom-static.js
-   node test/dom-smoke.js
-   node test/a11y-static.js
-   node test/city-map-static.js
-   node test/city-map-performance.js
+   python scripts/web_check.py
    ```
-   Ожидаемо: все семь — exit 0, «ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ».
+   Ожидаемо: `tsc --noEmit`, `eslint`, `vitest` и `vite build` — всё зелёное,
+   `web-check: OK`.
 
 4. **API.**
    ```bat
-   python backend/api/server.py --port 8080
+   python -m shiftplan.cli serve --port 8080
    curl -s http://127.0.0.1:8080/api/health
-   curl -s -X POST http://127.0.0.1:8080/api/plan -H "content-type: application/json" ^
-     -d "{\"input_path\":\"input.json\",\"engine\":\"swgi\"}"
    ```
    Ожидаемо: `health.status == "ok"`, `api_version` равен версии из
    `pyproject.toml`; `plan` возвращает `metrics.total.windrows > 0`.
@@ -116,8 +106,7 @@ curl -s http://127.0.0.1:8080/api/health
   геометрией и `graph.schema_version`, версии назначений, перевыдача.
 - **Аналитика**: GPS-матчинг, сравнение план/факт, покрытие смены, операторский
   цикл разбора и калибровки (workflow), политика рёбер.
-- **HTTP API** `backend/api/server.py` и статический фронтенд (диспетчерская +
-  city-map).
+- **HTTP API** — FastAPI (`src/shiftplan/api/`) и React SPA (`web/`).
 
 ## Ограничения 0.1.0
 

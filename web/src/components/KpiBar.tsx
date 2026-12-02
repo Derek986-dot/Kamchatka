@@ -23,7 +23,7 @@ export function KpiBar({
   const snow = Number(meta?.snow_cm);
   const passes = passesCount(vehicles) || Number(meta?.passes);
   const loadCycles = stats.loaderLoads || stats.loads;
-  const engine = vehicles.length ? "HGS" : null;
+  const engine = vehicles.length && typeof meta?.engine === "string" ? meta.engine : null;
 
   if (!vehicles.length) {
     return (
@@ -58,7 +58,7 @@ export function KpiBar({
             {engine && (
               <>
                 {" "}
-                <span className={`engine-badge ${engine === "HGS" ? "is-hgs" : ""}`}>{engine}</span>
+                <span className="engine-badge">{engine}</span>
               </>
             )}
           </b>

@@ -1,11 +1,88 @@
 import type { FeatureCollection, LineString, Point } from "geojson";
+import type { components } from "./api/generated";
 
-export interface Health {
+/**
+ * Типы ответов API сгенерированы из `docs/openapi.json` (`npm run gen:api`).
+ * Схема пока покрывает только `/api/health`, поэтому остальные типы ниже
+ * остаются ручными до расширения контракта (T6.2).
+ */
+type GeneratedEngineStatus = components["schemas"]["EngineStatus"];
+type GeneratedHealth = components["schemas"]["HealthResponse"];
+
+/**
+ * Статус одного движка. `reason` есть только в расширенном ответе
+ * (TZ §4 T4.3) и пока не описан в OpenAPI.
+ */
+export interface EngineStatus extends GeneratedEngineStatus {
+  reason?: string;
+}
+
+export interface Health extends Partial<Omit<GeneratedHealth, "engines">> {
   status: string;
   api_version: string;
+  /** Новый сервер отдаёт объекты со статусом; legacy — просто имена. */
+  engines: Array<string | EngineStatus>;
   default_engine: string;
-  engines: string[];
+  /** Legacy-поле, которого нет в расширенной схеме. */
   hgs?: { available: boolean; path: string | null };
+}
+
+/**
+ * Приводит список движков к единому виду. Строки (legacy `/api/health`)
+ * считаются доступными; объекты берутся как есть.
+ */
+export function engineOptions(health: Health | null): EngineStatus[] {
+  if (!health || !Array.isArray(health.engines)) return [];
+  return health.engines.map((engine) =>
+    typeof engine === "string"
+      ? { name: engine, available: true }
+      : {
+          name: engine.name,
+          available: engine.available !== false,
+          reason: engine.reason,
+          version: engine.version,
+          path: engine.path,
+        },
+  );
+}
+
+/** Ошибка API с кодом и request_id (TZ §4, T6.4). */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly requestId?: string;
+
+  constructor(
+    message: string,
+    options: { status?: number; code?: string; requestId?: string } = {},
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = options.status ?? 0;
+    this.code = options.code;
+    this.requestId = options.requestId;
+  }
+}
+
+interface ErrorPayload {
+  ok?: boolean;
+  request_id?: string;
+  error?: {
+    code?: string;
+    message?: string;
+    details?: unknown;
+    request_id?: string;
+  };
+}
+
+async function errorFromResponse(response: Response): Promise<ApiError> {
+  const payload = (await response.json().catch(() => null)) as ErrorPayload | null;
+  const message = payload?.error?.message ?? `HTTP ${response.status}`;
+  return new ApiError(message, {
+    status: response.status,
+    code: payload?.error?.code,
+    requestId: payload?.error?.request_id ?? payload?.request_id,
+  });
 }
 
 export interface PlanGeometry {
@@ -112,8 +189,9 @@ export interface BuildResult {
   contractor: Contractor;
   bbox: LonLatBbox;
   plan: Plan;
-  analytics: AnalyticsDemo;
-  engine?: string;
+  /** `null` для HGS-района: сервер явно сообщает, что аналитики нет (T2.12). */
+  analytics: AnalyticsDemo | null;
+  engine: string;
 }
 
 export type LonLatBbox = [number, number, number, number];
@@ -128,16 +206,44 @@ export const TIMEOUTS = {
   graph: 30_000,
   contractors: 10_000,
   build: 180_000,
+  excel: 180_000,
 } as const;
 
-function timeoutSignal(ms: number) {
+/**
+ * Собственный таймаут поверх внешнего сигнала отмены (кнопка Cancel).
+ * Внутренний контроллер срабатывает и по времени, и по внешнему abort.
+ */
+function timeoutSignal(ms: number, external?: AbortSignal) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
-  return { signal: controller.signal, done: () => clearTimeout(timer) };
+  const onAbort = () => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener("abort", onAbort, { once: true });
+  }
+  return {
+    signal: controller.signal,
+    done: () => {
+      clearTimeout(timer);
+      external?.removeEventListener("abort", onAbort);
+    },
+  };
 }
 
 function abortedError(ms: number): Error {
   return new Error(`backend не ответил за ${Math.round(ms / 1000)} с`);
+}
+
+function cancelledError(): Error {
+  return new Error("Запрос отменён");
+}
+
+function toApiError(error: unknown, ms: number): Error {
+  if (error instanceof ApiError) return error;
+  if (error instanceof DOMException && error.name === "AbortError") {
+    return abortedError(ms);
+  }
+  return error instanceof Error ? error : new Error(String(error));
 }
 
 export async function fetchHealth(): Promise<Health | null> {
@@ -204,11 +310,11 @@ export async function fetchGraphBbox(
   });
   if (query.simplify != null) params.set("simplify", String(query.simplify));
   if (query.nodes) params.set("nodes", "1");
-  const { signal, done } = timeoutSignal(TIMEOUTS.graph);
+  const { signal, done } = timeoutSignal(TIMEOUTS.graph, query.signal);
   try {
     const response = await fetch(
       `/api/maps/${encodeURIComponent(name)}?${params.toString()}`,
-      { signal: query.signal ?? signal },
+      { signal },
     );
     if (!response.ok) return null;
     return (await response.json()) as FeatureCollection<LineString | Point>;
@@ -218,22 +324,29 @@ export async function fetchGraphBbox(
     done();
   }
 }
+
 export async function fetchContractors(): Promise<Contractor[]> {
   const { signal, done } = timeoutSignal(TIMEOUTS.contractors);
   try {
     const response = await fetch("/api/contractors", { signal });
-    if (!response.ok) return [];
+    if (!response.ok) throw await errorFromResponse(response);
     const payload = (await response.json()) as { contractors?: Contractor[] };
-    return Array.isArray(payload.contractors) ? payload.contractors : [];
-  } catch {
-    return [];
+    if (!Array.isArray(payload.contractors)) {
+      throw new ApiError("backend не вернул список подрядчиков");
+    }
+    return payload.contractors;
+  } catch (error) {
+    throw toApiError(error, TIMEOUTS.contractors);
   } finally {
     done();
   }
 }
 
-export async function buildDemoPlan(request: BuildRequest): Promise<BuildResult | null> {
-  const { signal, done } = timeoutSignal(TIMEOUTS.build);
+export async function buildDemoPlan(
+  request: BuildRequest,
+  external?: AbortSignal,
+): Promise<BuildResult> {
+  const { signal, done } = timeoutSignal(TIMEOUTS.build, external);
   try {
     const response = await fetch("/api/plans/build", {
       method: "POST",
@@ -241,24 +354,25 @@ export async function buildDemoPlan(request: BuildRequest): Promise<BuildResult 
       body: JSON.stringify(request),
       signal,
     });
-    if (!response.ok) {
-      const error = (await response.json().catch(() => null)) as
-        | { error?: { message?: string } }
-        | null;
-      throw new Error(error?.error?.message ?? `HTTP ${response.status}`);
+    if (!response.ok) throw await errorFromResponse(response);
+    const payload = (await response.json()) as
+      | (BuildResult & { ok?: boolean; error?: { message?: string } })
+      | null;
+    if (!payload) throw new ApiError("backend вернул пустой ответ");
+    if (payload.ok === false) {
+      throw new ApiError(payload.error?.message ?? "backend вернул ошибку");
     }
-    const payload = (await response.json()) as BuildResult & { ok: boolean };
-    return payload?.plan ? payload : null;
+    if (!payload.plan) throw new ApiError("backend не вернул план");
+    const engine = payload.engine ?? request.engine;
+    if (!engine) throw new ApiError("backend не указал движок плана");
+    return { ...payload, engine };
   } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") {
-      throw abortedError(TIMEOUTS.build);
-    }
-    throw error instanceof Error ? error : new Error(String(error));
+    if (external?.aborted) throw cancelledError();
+    throw toApiError(error, TIMEOUTS.build);
   } finally {
     done();
   }
 }
-
 
 export interface EnginePlanResult {
   plan: Plan;
@@ -271,29 +385,43 @@ export async function buildPlanFromExcel(
   file: File,
   engine: string,
   options: { time_limit_s?: number; seed?: number } = {},
-): Promise<EnginePlanResult | null> {
-  const buffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  const chunk = 0x8000;
-  for (let index = 0; index < bytes.length; index += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  external?: AbortSignal,
+): Promise<EnginePlanResult> {
+  const { signal, done } = timeoutSignal(TIMEOUTS.excel, external);
+  try {
+    const buffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    const chunk = 0x8000;
+    for (let index = 0; index < bytes.length; index += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+    }
+    const response = await fetch("/api/plan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        input_xlsx_base64: btoa(binary),
+        filename: file.name,
+        engine,
+        options,
+      }),
+      signal,
+    });
+    if (!response.ok) throw await errorFromResponse(response);
+    const payload = (await response.json().catch(() => null)) as
+      | (EnginePlanResult & { ok?: boolean; error?: { message?: string } })
+      | null;
+    if (!payload) throw new ApiError("backend вернул пустой ответ Excel");
+    if (payload.ok === false) {
+      throw new ApiError(payload.error?.message ?? "backend вернул ошибку Excel");
+    }
+    if (!payload.plan) throw new ApiError("backend не вернул план из Excel");
+    if (!payload.engine) throw new ApiError("backend не указал движок Excel-плана");
+    return payload;
+  } catch (error) {
+    if (external?.aborted) throw cancelledError();
+    throw toApiError(error, TIMEOUTS.excel);
+  } finally {
+    done();
   }
-  const response = await fetch("/api/plan", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      input_xlsx_base64: btoa(binary),
-      filename: file.name,
-      engine,
-      options,
-    }),
-  });
-  const payload = (await response.json().catch(() => null)) as
-    | (EnginePlanResult & { ok?: boolean; error?: { message?: string } })
-    | null;
-  if (!response.ok) {
-    throw new Error(payload?.error?.message ?? `HTTP ${response.status}`);
-  }
-  return payload?.plan ? payload : null;
 }

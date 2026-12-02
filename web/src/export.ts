@@ -20,6 +20,10 @@ function escapeCsv(value: string | number): string {
   return /[;"\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
+function engineLabel(meta: Record<string, unknown> | null): string {
+  return typeof meta?.engine === "string" ? meta.engine : "—";
+}
+
 /** Same event, different names for loaders (cycle) and trucks (stop). */
 function operationLabel(vehicle: Vehicle, kind: SegmentKind): string {
   if (kind === "load") {
@@ -70,7 +74,7 @@ export function planToCsv(
     ["Заезды самосвалов под погрузку", String(stats.truckLoads)],
     ["Вывозов (рейсов)", String(stats.dumps)],
     ["Проходов", String(passesCount(vehicles))],
-    ["Движок", "HGS"],
+    ["Движок", engineLabel(meta)],
   ];
   return (
     "\uFEFF" +
@@ -263,7 +267,7 @@ export function routeSheetHtml(
     Смена: <b>${escapeHtml(fmtDateTime(shiftStart))}</b> → <b>${escapeHtml(fmtShiftWindow(shiftStart, stats.shiftEndS))}</b><br>
     Машин: ${stats.vehicles} · Снег: ${Number.isFinite(snow) ? `${snow} см` : "—"} · Проходов: ${Number.isFinite(passes) ? passes : "—"} ·
     Уборка Σ: ${escapeHtml(fmtDuration(stats.workS))} · Пробег Σ: ${stats.totalKm.toFixed(1)} км ·
-    Движок: HGS
+    Движок: ${escapeHtml(engineLabel(meta))}
   </p>
   ${body}
   <div class="sign">

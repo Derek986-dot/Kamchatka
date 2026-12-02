@@ -28,7 +28,7 @@ assignees: ""
 
 ## Затронутые файлы
 
-<!-- data/…, backend/…, frontend/…, docs/… -->
+<!-- data/…, src/…, web/…, docs/… -->
 
 ## Как проверить
 

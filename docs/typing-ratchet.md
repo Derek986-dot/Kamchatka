@@ -7,9 +7,24 @@
 ## mypy
 
 Исключения заданы в `pyproject.toml`, `[[tool.mypy.overrides]]`. Strict уже
-включён для `shiftplan.core.*`; `shiftplan.api.*` зарезервирован под миграцию
-на FastAPI (см. [`adr/0004-fastapi.md`](adr/0004-fastapi.md)) и появится вместе
-с ней.
+включён для `shiftplan.core.*` и `shiftplan.api.*`; остальные модули пока идут
+с `ignore_errors`.
+
+### Фактические `ignore_errors` (из `pyproject.toml`)
+
+Одна строка на модуль — ровно как в `[[tool.mypy.overrides]]` (T7.3). Этот
+список и есть ratchet: за PR снимается один пункт.
+
+- `shiftplan.domain.*` — `ignore_errors = true`
+- `shiftplan.engines.*` — `ignore_errors = true`
+- `shiftplan.services.*` — `ignore_errors = true`
+- `shiftplan.analytics.*` — `ignore_errors = true`
+- `shiftplan.simulator.*` — `ignore_errors = true`
+- `shiftplan.plan` — `ignore_errors = true`
+- `shiftplan.cli` — `ignore_errors = true`
+
+Strict (`strict = true`, не `ignore_errors`): `shiftplan.api.*`,
+`shiftplan.core.*`.
 
 Порядок снятия `ignore_errors` (по одному модулю за PR, начиная с простого):
 
@@ -24,8 +39,7 @@
 - [ ] `shiftplan.services.excel`, `shiftplan.simulator.demo`.
 - [ ] `shiftplan.analytics.*` — GPS, калибровка, веб-дашборд, workflow.
 - [ ] `shiftplan.simulator.*`.
-- [ ] `shiftplan.plan`, `shiftplan.cli`, `shiftplan.legacy_server` (последний
-      удаляется в T4.7).
+- [ ] `shiftplan.plan`, `shiftplan.cli`.
 
 После снятия всех — убрать блок `ignore_errors` целиком.
 
@@ -37,7 +51,6 @@ legacy-кода в `pyproject.toml`. Новый код (`core`, `api`) линт�
 
 Снимать по мере рефакторинга файлов:
 
-- [ ] `src/shiftplan/legacy_server.py` — удаляется в T4.7.
 - [ ] `src/shiftplan/simulator/**` — E741, E702, SIM115 и пр.
 - [ ] `src/shiftplan/analytics/**` — B023, B904, S324, S608, UP031.
 - [ ] `src/shiftplan/domain/**` — E741, B904, S324.

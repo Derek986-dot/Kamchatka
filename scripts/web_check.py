@@ -31,6 +31,7 @@ def main():
     npx = _tool("npx")
     failed = 0
     failed |= run([npx, "tsc", "--noEmit"])
+    failed |= run([npx, "eslint", "src", "--max-warnings", "0"])
     failed |= run([npm, "test"])
     failed |= run([npm, "run", "build"])
     index = os.path.join(WEB, "dist", "index.html")

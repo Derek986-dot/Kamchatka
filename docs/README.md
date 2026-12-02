@@ -4,14 +4,16 @@
 |---|---|
 | `runbook.md` | локальный запуск, `poe`-задачи, HGS, SPA, e2e, диагностика |
 | `contract.md` | контракты файлов: `input.json`, `plan.json`, снимок плана |
-| `API.md` | HTTP-контракт текущего сервера (`src/shiftplan/legacy_server.py`) |
+| `API.md` | HTTP-контракт (FastAPI, `src/shiftplan/api/`) |
 | `gps-csv.md` | формат GPS CSV, справочник трекеров, импорт в SQLite |
 | `data.md` | карты, сценарии и примеры в `data/`, LFS, происхождение данных |
 | `algorithms/hgs.md` | C++ HGS: адаптер, инстанс, валидация, сборка |
 | `algorithms/swgi.md` | детерминированная эвристика SWGI |
 | `algorithms/loading.md` | валы, погрузка и вывоз самосвалами |
 | `algorithms/calibration.md` | калибровка времени работ и политика рёбер |
-| `typing-ratchet.md` | план поэтапного ужесточения mypy/ruff |
+| `typing-ratchet.md` | план поэтапного ужесточения mypy/ruff, фактические `ignore_errors` |
+| `coverage.md` | базовая линия покрытия тестами, политика `fail_under`, цель для engines/services/api |
+| `release-checklist.md` | точные команды DoD для релиза и бамп версии 0.2.0 |
 | `PRODUCT.md` | продукт и кейс: проблема, роли, сценарии, критерии готовности, демо |
 | `ARCHITECTURE.md` | компоненты, потоки, границы, решения, техдолг |
 | `WEB_DESIGN.md` | дизайн SPA: стек, экраны, контракты, API, этапы W1…W5 |
@@ -31,7 +33,8 @@
 | [`adr/0002-drop-legacy-frontend.md`](adr/0002-drop-legacy-frontend.md) | единственный фронтенд — SPA (D2) |
 | [`adr/0003-localhost-deployment.md`](adr/0003-localhost-deployment.md) | развёртывание только на localhost (D3) |
 | [`adr/0004-fastapi.md`](adr/0004-fastapi.md) | FastAPI + Pydantic v2 (D4) |
-| [`adr/0005-hgs-toolchain.md`](adr/0005-hgs-toolchain.md) | сборка HGS через MSYS2 UCRT64 g++ |
+| [`adr/0005-hgs-toolchain.md`](adr/0005-hgs-toolchain.md) | сборка HGS через MSYS2 UCRT64 g++ (D9) |
+| [`adr/0006-large-data.md`](adr/0006-large-data.md) | крупные данные: LFS или детерминированная регенерация (F-34) |
 
 ## Продуктовые документы
 

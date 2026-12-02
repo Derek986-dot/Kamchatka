@@ -1,9 +1,9 @@
 # HTTP API Снегоплана
 
-Текущая реализация — `src/shiftplan/legacy_server.py` на стандартной
-библиотеке (`ThreadingHTTPServer`). Перевод на FastAPI описан в
-[`adr/0004-fastapi.md`](adr/0004-fastapi.md) и пока не выполнен: ручек
-`/api/openapi.json` и `/api/docs` в текущем коде нет.
+Текущая реализация — FastAPI (`src/shiftplan/api/`) под uvicorn; логика без
+HTTP — `src/shiftplan/services/api_logic.py`. Схема OpenAPI отдаётся по
+`/api/openapi.json` и `/api/docs`; снимок `docs/openapi.json` проверяется
+`poe openapi-check` (см. [`adr/0004-fastapi.md`](adr/0004-fastapi.md)).
 
 База: `http://127.0.0.1:8080` (по умолчанию). Формат — JSON UTF-8, кроме
 статики, картинок и файлов данных.
@@ -15,7 +15,7 @@ python -m shiftplan.cli serve --host 127.0.0.1 --port 8080 --engine swgi
 ```
 
 `--engine` задаёт движок по умолчанию для `/api/plan`
-(`swgi` или `hgs`). Переменная окружения — `SHIFTPLAN_API_ENGINE`.
+(`swgi`, `hgs` или `lns`). Переменная окружения — `SNEGOPLAN_DEFAULT_ENGINE`.
 `swgi` работает без внешних зависимостей; `hgs` требует собранный бинарник
 (см. [`runbook.md`](runbook.md) и [`algorithms/hgs.md`](algorithms/hgs.md)).
 
@@ -27,8 +27,8 @@ python -m shiftplan.cli serve --host 127.0.0.1 --port 8080 --engine swgi
   `Access-Control-Allow-Origin: *` не используется.
 - POST с чужим `Origin` — `403`; POST без
   `Content-Type: application/json` — `415`.
-- Тело запроса ограничено 64 MiB (`MAX_BODY`); пустое тело и неверный
-  `Content-Length` — `400`, превышение — `413`.
+- Тело запроса ограничено 32 MiB по умолчанию (`SNEGOPLAN_MAX_BODY_MB`);
+  пустое тело и неверный `Content-Length` — `400`, превышение — `413`.
 - Аутентификации нет; сервер предназначен только для localhost
   (см. [`adr/0003-localhost-deployment.md`](adr/0003-localhost-deployment.md)).
 - Методы: `GET`, `HEAD`, `POST`, `OPTIONS`. Прочие — `405` с заголовком
@@ -80,11 +80,18 @@ python -m shiftplan.cli serve --host 127.0.0.1 --port 8080 --engine swgi
 ```json
 {
   "status": "ok",
-  "api_version": "0.1.0",
+  "api_version": "1",
+  "version": "0.1.0",
   "default_engine": "swgi",
-  "engines": ["swgi", "hgs"],
-  "hgs": {"available": false, "path": null},
-  "max_body_mb": 64
+  "engines": [
+    {"name": "swgi", "available": true},
+    {"name": "hgs", "available": false},
+    {"name": "lns", "available": false}
+  ],
+  "excel": true,
+  "ui": true,
+  "graph": "ready",
+  "max_body_mb": 32
 }
 ```
 
@@ -212,10 +219,10 @@ python -m shiftplan.cli serve --host 127.0.0.1 --port 8080 --engine swgi
 
 ## Статика
 
-- `GET /` — `web/dist/index.html`, если SPA собрана; иначе
-  `frontend/index.html`.
+- `GET /` — `web/dist/index.html`, если SPA собрана; иначе `503` с
+  подсказкой собрать SPA.
 - `GET /data/*` — файлы из `data/`.
-- Прочие пути — файлы `web/dist/`, затем `frontend/`.
+- Прочие пути — файлы собранного SPA (`web/dist/`).
 
 См. [`contract.md`](contract.md) для форматов `input.json`, `plan.json` и
 снимка; [`data.md`](data.md) — для карт и примеров.

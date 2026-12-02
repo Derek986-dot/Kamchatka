@@ -1,5 +1,6 @@
-﻿import { useEffect, useMemo, useRef, useState } from "react";
+﻿import { useEffect, useMemo, useState } from "react";
 import {
+  ApiError,
   buildDemoPlan,
   buildPlanFromExcel,
   fetchContractors,
@@ -43,6 +44,10 @@ function deviationKey(deviation: Deviation): string {
   return `${deviation.vehicle ?? ""}|${deviation.street}`;
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 interface StoredShift {
   version: 1;
   savedAt: number;
@@ -80,6 +85,9 @@ export function App() {
   const [loadPoints, setLoadPoints] = useState<PlanLoadPoint[]>([]);
   const [selectedDeviationId, setSelectedDeviationId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [errorToast, setErrorToast] = useState<{ message: string; requestId?: string } | null>(null);
+  /** Сервер вернул analytics: null (HGS-район, T2.12) — прячем панель разбора. */
+  const [analyticsUnavailable, setAnalyticsUnavailable] = useState(false);
 
   const [shiftStart, setShiftStart] = useState(DEFAULT_SHIFT_START);
   const [planMeta, setPlanMeta] = useState<Record<string, unknown> | null>(null);
@@ -140,7 +148,11 @@ export function App() {
 
   useEffect(() => {
     void fetchHealth().then(setHealth);
-    void fetchContractors().then(setContractors);
+    void fetchContractors()
+      .then(setContractors)
+      .catch((error) => {
+        setToast("Не удалось загрузить подрядчиков: " + errorMessage(error));
+      });
   }, []);
 
   // Restore the last saved shift once per session.
@@ -242,7 +254,6 @@ export function App() {
     } catch {
       setStorageError("Не удалось сохранить план в браузере: локальное хранилище переполнено.");
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [builtParams, builtSignature, shiftStart, contractorName, planMeta, vehicles, dump, depot, loadPoints, gps, gpsSource, deviations, tab, closedAt]);
 
   useEffect(() => {
@@ -269,7 +280,11 @@ export function App() {
     setTime(0);
   };
 
-  const handleBuild = async (params: PlannerBuildParams, signature: string): Promise<string> => {    // Keep the morning GPS review alive across a recalculation.
+  const handleBuild = async (
+    params: PlannerBuildParams,
+    signature: string,
+    signal?: AbortSignal,
+  ): Promise<string> => {    // Keep the morning GPS review alive across a recalculation.
     const previousGps = gps;
     const previousSource = gpsSource;
     const keepImportedGps = Boolean(
@@ -301,23 +316,26 @@ export function App() {
     setSavedAt(null);
     setClosedAt(null);
 
-    const result = await buildDemoPlan({
-      contractor_id: params.contractorId,
-      bbox: params.bbox,
-      snow_cm: params.snow,
-      engine: params.engine,
-      shift_start: params.shiftStart,
-    });
-    if (!result) throw new Error("backend не вернул план");
+    const result = await buildDemoPlan(
+      {
+        contractor_id: params.contractorId,
+        bbox: params.bbox,
+        snow_cm: params.snow,
+        engine: params.engine,
+        shift_start: params.shiftStart,
+      },
+      signal,
+    );
 
     const loaded = vehiclesFromPlan(result.plan);
     const meta = result.plan.meta ?? {};
+    const analytics = result.analytics;
     const gpsDerivation = keepImportedGps
       ? deriveGpsDeviations(loaded, previousGps)
       : null;
     const baseDeviations: Deviation[] = keepImportedGps
       ? gpsDerivation?.deviations ?? []
-      : (result.analytics.deviations as unknown as Deviation[]);
+      : ((analytics?.deviations ?? []) as unknown as Deviation[]);
     const nextDeviations = baseDeviations.map((deviation) => {
       const saved = savedReasons.get(deviationKey(deviation));
       return saved
@@ -330,14 +348,15 @@ export function App() {
     setDepot(result.plan.depot ?? meta.depot ?? null);
     setLoadPoints(result.plan.load_points ?? meta.load_points ?? []);
     setPlanMeta(meta);
-    setGps(keepImportedGps ? previousGps : result.analytics.gps);
+    setGps(keepImportedGps ? previousGps : analytics?.gps ?? []);
     setGpsSource(
       keepImportedGps
         ? previousSource
-        : result.analytics.gps.length
+        : analytics?.gps.length
           ? "демо-GPS из плана"
           : null,
     );
+    setAnalyticsUnavailable(analytics === null);
     setDeviations(nextDeviations);
     setSelectedVehicle(loaded[0]?.id ?? null);
     setSelectedDeviationId(nextDeviations[0]?.id ?? null);
@@ -367,6 +386,7 @@ export function App() {
     file: File,
     params: PlannerBuildParams,
     signature: string,
+    signal?: AbortSignal,
   ): Promise<string> => {
     setPlaying(false);
     setTime(0);
@@ -386,8 +406,9 @@ export function App() {
     setBuiltSignature(null);
     setDraftSig(null);
     setRestoredBbox(null);
+    setAnalyticsUnavailable(false);
 
-    const result = await buildPlanFromExcel(file, params.engine);
+    const result = await buildPlanFromExcel(file, params.engine, {}, signal);
     if (!result) throw new Error("backend не вернул план из Excel");
     const loaded = vehiclesFromPlan(result.plan);
     const metrics = result.metrics ?? {};
@@ -414,7 +435,7 @@ export function App() {
 
     const segments = result.plan.vehicles.reduce((sum, item) => sum + item.timeline.length, 0);
     const makespan = Number(metrics.makespan_s);
-    return `Excel · ${file.name} · ${loaded.length} ${plural(loaded.length, ["машина", "машины", "машин"])} · ${segments} ${plural(segments, ["сегмент", "сегмента", "сегментов"])} · движок HGS${Number.isFinite(makespan) ? ` · ${fmtDuration(makespan)}` : ""}`;
+    return `Excel · ${file.name} · ${loaded.length} ${plural(loaded.length, ["машина", "машины", "машин"])} · ${segments} ${plural(segments, ["сегмент", "сегмента", "сегментов"])} · движок ${result.engine}${Number.isFinite(makespan) ? ` · ${fmtDuration(makespan)}` : ""}`;
   };
 
   useEffect(() => {
@@ -424,12 +445,29 @@ export function App() {
   }, [toast]);
 
   useEffect(() => {
+    if (!errorToast) return;
+    const timer = window.setTimeout(() => setErrorToast(null), 12_000);
+    return () => window.clearTimeout(timer);
+  }, [errorToast]);
+
+  useEffect(() => {
     if (storageError) setToast(storageError);
   }, [storageError]);
 
   const select = (vehicleId: string, nextTime: number) => {
     setSelectedVehicle(vehicleId);
     setTime(nextTime);
+  };
+
+  const reportError = (error: unknown) => {
+    setErrorToast({
+      message: errorMessage(error),
+      requestId: error instanceof ApiError ? error.requestId : undefined,
+    });
+  };
+
+  const copyRequestId = (value: string) => {
+    void navigator.clipboard?.writeText(value).catch(() => undefined);
   };
 
   const selectDeviation = (id: string) => {
@@ -664,6 +702,7 @@ export function App() {
           ) : tab === "planner" ? (
             <PlannerPanel
               contractors={contractors}
+              health={health}
               vehicles={vehicles}
               shiftStart={shiftStart}
               initialBbox={restoredBbox}
@@ -672,6 +711,7 @@ export function App() {
               onShiftStartChange={setShiftStart}
               onBuild={handleBuild}
               onImportExcel={handleExcelImport}
+              onError={reportError}
               onParamsChange={setDraftSig}
               rebuildToken={rebuildToken}
               onRebuild={() => setRebuildToken((value) => value + 1)}
@@ -684,6 +724,17 @@ export function App() {
               onRestoreHistory={restoreHistory}
               onDeleteHistory={deleteHistory}
             />
+          ) : analyticsUnavailable ? (
+            <div className="panel-content">
+              <div className="panel-head">
+                <span className="panel-kicker">Аналитика</span>
+                <h2>GPS-разбор недоступен</h2>
+                <p className="muted">
+                  Сервер не вернул аналитику для этого плана (analytics: null).
+                  Постройте план на движке с аналитикой или загрузите свой GPS-файл.
+                </p>
+              </div>
+            </div>
           ) : (
             <AnalyticsPanel
               deviations={deviations}
@@ -780,6 +831,21 @@ export function App() {
       {toast && (
         <div className="toast" role="status" aria-live="polite">
           {toast}
+        </div>
+      )}
+
+      {errorToast && (
+        <div className="toast toast-error" role="alert" aria-live="assertive">
+          <span>{errorToast.message}</span>
+          {errorToast.requestId && (
+            <span className="toast-request">
+              <span>request_id:</span>
+              <code>{errorToast.requestId}</code>
+              <button type="button" onClick={() => copyRequestId(errorToast.requestId ?? "")}>
+                Копировать
+              </button>
+            </span>
+          )}
         </div>
       )}
     </div>

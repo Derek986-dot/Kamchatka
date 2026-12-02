@@ -120,15 +120,86 @@ def _commit_outputs(staged_targets):
 
 
 def _serve(argv):
-    """`shiftplan serve` -- HTTP API + SPA (см. legacy_server).
+    """`shiftplan serve` -- FastAPI/uvicorn API + SPA.
 
-    `--reload` принимается для совместимости с `poe dev`; перезагрузка
-    реализуется внешним watcher-ом, здесь флаг игнорируется.
+    `--reload` принимается для совместимости с `poe dev`; uvicorn перезапускает
+    приложение сам (через factory), поэтому переданные настройки пробрасываются
+    через переменные окружения ``SNEGOPLAN_*``.
     """
-    from shiftplan import legacy_server
+    import argparse
+    import os as _os
 
-    forwarded = [arg for arg in argv if arg != "--reload"]
-    return legacy_server.main(forwarded)
+    import uvicorn
+
+    from shiftplan.api.app import create_app
+    from shiftplan.core.config import ENGINES, Settings
+
+    parser = argparse.ArgumentParser(
+        prog="shiftplan serve", description="HTTP API + SPA Снегоплана"
+    )
+    parser.add_argument("--host", default=None, help="адрес (по умолчанию 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=None, help="порт (по умолчанию 8080)")
+    parser.add_argument(
+        "--engine",
+        choices=ENGINES,
+        default=None,
+        help="движок по умолчанию для /api/plan (swgi работает без HGS)",
+    )
+    parser.add_argument("--token", default=None, help="необязательный bearer-токен для записи")
+    parser.add_argument(
+        "--reload", action="store_true", help="перезагрузка при изменении кода (для разработки)"
+    )
+    args, _unknown = parser.parse_known_args(argv)
+
+    overrides = {
+        key: value
+        for key, value in {
+            "host": args.host,
+            "port": args.port,
+            "default_engine": args.engine,
+            "token": args.token,
+        }.items()
+        if value is not None
+    }
+    settings = Settings(**overrides)
+
+    engine_hint = "yes" if _hgs_available(settings) else "no"
+    message = (
+        f"Снегоплан API: http://{settings.host}:{settings.port}/  "
+        f"(engine={settings.default_engine}, hgs={engine_hint})"
+    )
+    try:
+        print(message)
+    except UnicodeEncodeError:  # pragma: no cover - консоль без кириллицы
+        print(
+            f"Snegoplan API: http://{settings.host}:{settings.port}/  "
+            f"(engine={settings.default_engine}, hgs={engine_hint})"
+        )
+
+    if args.reload:
+        for key, value in overrides.items():
+            _os.environ[f"SNEGOPLAN_{key.upper()}"] = str(value)
+        uvicorn.run(
+            "shiftplan.api.app:create_app",
+            factory=True,
+            host=settings.host,
+            port=settings.port,
+            reload=True,
+        )
+    else:
+        uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
+    return 0
+
+
+def _hgs_available(settings):
+    """Мягкая проверка наличия HGS для стартового приветствия."""
+    from shiftplan.engines.hgs_cpp import HgsBinaryNotFoundError, resolve_hgs_binary
+
+    try:
+        resolve_hgs_binary(settings.hgs_bin)
+    except HgsBinaryNotFoundError:
+        return False
+    return True
 
 
 def main(argv=None):

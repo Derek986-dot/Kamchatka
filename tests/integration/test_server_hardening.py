@@ -1,219 +1,208 @@
-"""Regression tests for API hardening (stdlib only).
+"""Regression tests for API hardening, now against the FastAPI app (T4.2/T4.3).
 
-    py -3 tests/backend/test_server_hardening.py -v
+    PYTHONPATH=src python -m pytest tests/integration/test_server_hardening.py -v
 
-Each test pins one defect from the audit: the ``--engine`` flag that the
-plan endpoint ignored, the wildcard CORS that let any site read the API,
+Each test pins one defect from the audit: the ``--engine`` flag that the plan
+endpoint ignored, the wildcard CORS that let any site read the API,
 cross-origin POSTs without preflight, unvalidated ``snow_cm``, missing
-HEAD/405 handling, an arbitrary ``options.hgs`` path, and the startup crash
-on a console that cannot encode Cyrillic.
+HEAD/405 handling, an arbitrary ``options.hgs`` path, and the startup crash on
+a console that cannot encode Cyrillic.
 """
 
-import http.client
-import json
+from __future__ import annotations
+
 import os
 import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
-import unittest
 import urllib.error
 import urllib.request
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import pytest
+from fastapi.testclient import TestClient
 
-from shiftplan import legacy_server as api_server  # noqa: E402
+from shiftplan.api.app import create_app
+from shiftplan.core.config import Settings
+from shiftplan.engines.hgs_cpp import HgsBinaryNotFoundError, resolve_hgs_binary
 
-SERVER = os.path.join(ROOT, "src", "shiftplan", "legacy_server.py")
 EVIL = "https://evil.example"
 LOCAL = "http://127.0.0.1:5173"
 
 
-def free_port():
+def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
 
 
-class Hardening(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.httpd = api_server.make_server("127.0.0.1", 0)
-        cls.port = cls.httpd.server_address[1]
-        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
-        cls.thread.start()
+def hgs_available() -> bool:
+    try:
+        resolve_hgs_binary()
+    except HgsBinaryNotFoundError:
+        return False
+    return True
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.httpd.shutdown()
-        cls.httpd.server_close()
 
-    def call(self, method, path, body=None, headers=None):
-        """Сырой запрос: заголовки под контролем, редиректы не следуем."""
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=240)
-        payload = None if body is None else json.dumps(body).encode("utf-8")
-        try:
-            conn.request(method, path, body=payload, headers=headers or {})
-            response = conn.getresponse()
-            raw = response.read()
-            parsed = json.loads(raw.decode("utf-8")) if raw else None
-            return response.status, dict(response.getheaders()), parsed
-        finally:
-            conn.close()
+@pytest.fixture()
+def client() -> TestClient:
+    with TestClient(create_app()) as test_client:
+        return test_client
 
-    # ---------------------------------------------------------------- CORS
-    def test_foreign_origin_gets_no_cors_grant(self):
-        status, headers, _ = self.call("GET", "/api/health", headers={"Origin": EVIL})
-        self.assertEqual(status, 200)
-        self.assertNotIn("Access-Control-Allow-Origin", headers)
 
-    def test_local_origin_is_echoed(self):
-        status, headers, _ = self.call("GET", "/api/health", headers={"Origin": LOCAL})
-        self.assertEqual(status, 200)
-        self.assertEqual(headers.get("Access-Control-Allow-Origin"), LOCAL)
-        self.assertEqual(headers.get("Vary"), "Origin")
+# ---------------------------------------------------------------- CORS
+def test_foreign_origin_gets_no_cors_grant(client: TestClient) -> None:
+    response = client.get("/api/health", headers={"Origin": EVIL})
+    assert response.status_code == 200
+    assert "access-control-allow-origin" not in response.headers
 
-    # -------------------------------------------------- cross-origin writes
-    def test_foreign_origin_post_is_rejected(self):
-        status, _headers, payload = self.call(
-            "POST",
+
+def test_local_origin_is_echoed(client: TestClient) -> None:
+    response = client.get("/api/health", headers={"Origin": LOCAL})
+    assert response.status_code == 200
+    assert response.headers.get("access-control-allow-origin") == LOCAL
+    assert response.headers.get("vary") == "Origin"
+
+
+# -------------------------------------------------- cross-origin writes
+def test_foreign_origin_post_is_rejected(client: TestClient) -> None:
+    response = client.post(
+        "/api/plan",
+        json={"input_path": "input.json", "engine": "swgi"},
+        headers={"Origin": EVIL, "Content-Type": "application/json"},
+    )
+    assert response.status_code == 403
+    assert response.json()["ok"] is False
+
+
+def test_simple_request_content_type_is_rejected(client: TestClient) -> None:
+    # Форма/text-plain не требует preflight — это и есть CSRF-путь.
+    response = client.post(
+        "/api/plan",
+        content=b'{"input_path": "input.json", "engine": "swgi"}',
+        headers={"Origin": LOCAL, "Content-Type": "text/plain"},
+    )
+    assert response.status_code == 415
+    assert response.json()["ok"] is False
+
+
+def test_post_without_origin_still_works(client: TestClient) -> None:
+    # curl/CLI/тесты не браузер: Origin нет, Content-Type любой.
+    response = client.post(
+        "/api/plan",
+        json={"input_path": "input.json", "engine": "swgi"},
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
+
+
+# ------------------------------------------------------------- --engine
+def test_default_engine_is_used() -> None:
+    with TestClient(create_app(Settings(default_engine="hgs"))) as hgs_client:
+        health = hgs_client.get("/api/health").json()
+        assert health["default_engine"] == "hgs"
+        response = hgs_client.post(
             "/api/plan",
-            body={"input_path": "input.json", "engine": "swgi"},
-            headers={"Origin": EVIL, "Content-Type": "application/json"},
-        )
-        self.assertEqual(status, 403)
-        self.assertFalse(payload["ok"])
-
-    def test_simple_request_content_type_is_rejected(self):
-        # Форма/text-plain не требует preflight — это и есть CSRF-путь.
-        status, _headers, payload = self.call(
-            "POST",
-            "/api/plan",
-            body={"input_path": "input.json", "engine": "swgi"},
-            headers={"Origin": LOCAL, "Content-Type": "text/plain"},
-        )
-        self.assertEqual(status, 415)
-        self.assertFalse(payload["ok"])
-
-    def test_post_without_origin_still_works(self):
-        # curl/CLI/тесты не браузер: Origin нет, Content-Type любой.
-        status, _headers, payload = self.call(
-            "POST",
-            "/api/plan",
-            body={"input_path": "input.json", "engine": "swgi"},
+            json={"input_path": "input.json"},
             headers={"Content-Type": "application/json"},
         )
-        self.assertEqual(status, 200)
-        self.assertTrue(payload["ok"])
 
-    # ------------------------------------------------------------- --engine
-    def test_default_engine_from_make_server_is_used(self):
-        httpd = api_server.make_server("127.0.0.1", 0, engine="hgs")
-        port = httpd.server_address[1]
-        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-        thread.start()
-        try:
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
-            conn.request("GET", "/api/health")
-            health = json.loads(conn.getresponse().read().decode("utf-8"))
-            self.assertEqual(health["default_engine"], "hgs")
-            body = json.dumps({"input_path": "input.json"}).encode("utf-8")
-            conn.request(
-                "POST", "/api/plan", body=body, headers={"Content-Type": "application/json"}
-            )
-            response = conn.getresponse()
-            payload = json.loads(response.read().decode("utf-8"))
-            conn.close()
-        finally:
-            httpd.shutdown()
-            httpd.server_close()
-        if api_server._hgs_info()["available"]:
-            self.assertEqual(response.status, 200)
-            self.assertEqual(payload["engine"], "hgs")
-        else:
-            # Движок по умолчанию дошёл до проверки бинарника: 422, а не тихий SWGI.
-            self.assertEqual(response.status, 422)
-
-    # ------------------------------------------------------- input validation
-    def test_snow_cm_must_be_number(self):
-        status, _headers, payload = self.call(
-            "POST",
-            "/api/plans/build",
-            body={"contractor_id": "mup", "snow_cm": {"x": 1}},
-            headers={"Content-Type": "application/json"},
-        )
-        self.assertEqual(status, 400)
-        self.assertIn("snow_cm", payload["error"]["message"])
-
-    def test_hgs_option_outside_repo_is_rejected(self):
-        # Путь должен быть абсолютным и вне репозитория на любой ОС: строка
-        # "C:\Windows\..." на Linux считается относительной и попадает внутрь
-        # рабочего каталога, из-за чего проверка не срабатывала.
-        outside = os.path.join(tempfile.gettempdir(), "hgs-not-here.exe")
-        status, _headers, payload = self.call(
-            "POST",
-            "/api/plan",
-            body={"input_path": "input.json", "engine": "swgi", "options": {"hgs": outside}},
-            headers={"Content-Type": "application/json"},
-        )
-        self.assertEqual(status, 400)
-        self.assertIn("options.hgs", payload["error"]["message"])
-
-    # ----------------------------------------------------------- HTTP methods
-    def test_head_static_has_no_body(self):
-        status, headers, payload = self.call("HEAD", "/")
-        self.assertEqual(status, 200)
-        self.assertGreater(int(headers["Content-Length"]), 0)
-        self.assertIsNone(payload)
-
-    def test_head_api_is_405_with_allow(self):
-        status, headers, _ = self.call("HEAD", "/api/health")
-        self.assertEqual(status, 405)
-        self.assertIn("GET", headers["Allow"])
-
-    def test_put_is_405(self):
-        status, headers, payload = self.call("PUT", "/api/plan", body={})
-        self.assertEqual(status, 405)
-        self.assertEqual(payload["error"]["details"]["allow"], "GET, POST, OPTIONS")
-        self.assertIn("POST", headers["Allow"])
-
-    # --------------------------------------------------- полный граф 57 МБ
-    def test_full_graph_needs_explicit_flag(self):
-        """Без ?full=1 большой граф не отдаётся целиком (было ~57 МБ)."""
-        status, _headers, payload = self.call("GET", "/api/maps/graph_city_data.js")
-        self.assertEqual(status, 413)
-        self.assertIn("bbox", payload["error"]["message"])
-
-    def test_graph_summary_still_works(self):
-        status, _headers, payload = self.call("GET", "/api/maps/graph_city_data.js?summary=1")
-        self.assertEqual(status, 200)
-        self.assertGreater(payload["nodes"], 0)
-        self.assertGreater(payload["edges"], 0)
-
-    # ---------------------------------------------------------- тайлы
-    def test_tile_server_returning_html_is_rejected(self):
-        """Ответ тайл-сервера проверяется: HTML ошибки не кэшируется как PNG."""
-        from unittest import mock
-
-        fake = mock.MagicMock()
-        fake.__enter__.return_value = fake
-        fake.read.return_value = b"<html>rate limited</html>"
-        with mock.patch.object(api_server.urllib.request, "urlopen", return_value=fake):
-            status, _headers, payload = self.call("GET", "/api/tiles/19/1/1.png")
-        self.assertEqual(status, 502)
-        self.assertIn("изображение", payload["error"]["message"])
+    if hgs_available():
+        assert response.status_code == 200
+        assert response.json()["engine"] == "hgs"
+    else:
+        # Движок по умолчанию дошёл до проверки бинарника: 422, а не тихий SWGI.
+        assert response.status_code == 422
 
 
-class StartupEncoding(unittest.TestCase):
-    """`python backend/api/server.py` не должен падать на консоли без кириллицы."""
+# ------------------------------------------------------- input validation
+def test_snow_cm_must_be_number(client: TestClient) -> None:
+    response = client.post(
+        "/api/plans/build",
+        json={"contractor_id": "mup", "snow_cm": {"x": 1}},
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 400
+    assert "snow_cm" in response.json()["error"]["message"]
 
-    def test_starts_with_cp1252_stdout(self):
+
+def test_hgs_option_outside_repo_is_rejected(client: TestClient) -> None:
+    # Путь должен быть абсолютным и вне репозитория на любой ОС: строка
+    # "C:\\Windows\\..." на Linux считается относительной и попадает внутрь
+    # рабочего каталога, из-за чего проверка не срабатывала.
+    outside = os.path.join(tempfile.gettempdir(), "hgs-not-here.exe")
+    response = client.post(
+        "/api/plan",
+        json={"input_path": "input.json", "engine": "swgi", "options": {"hgs": outside}},
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 400
+    assert "options.hgs" in response.json()["error"]["message"]
+
+
+# ----------------------------------------------------------- HTTP methods
+def test_head_static_has_no_body(client: TestClient) -> None:
+    response = client.head("/")
+    assert response.status_code == 200
+    assert int(response.headers["content-length"]) > 0
+    assert response.content == b""
+
+
+def test_head_api_is_405_with_allow(client: TestClient) -> None:
+    response = client.head("/api/health")
+    assert response.status_code == 405
+    assert "GET" in response.headers["allow"]
+
+
+def test_put_is_405(client: TestClient) -> None:
+    response = client.put("/api/plan", json={})
+    assert response.status_code == 405
+    assert response.json()["error"]["details"]["allow"] == "GET, POST, OPTIONS"
+    assert "POST" in response.headers["allow"]
+
+
+# --------------------------------------------------- полный граф 53 МБ
+def test_full_graph_needs_explicit_flag(client: TestClient) -> None:
+    """Без ?full=1 большой граф не отдаётся целиком (было ~53 МБ)."""
+    response = client.get("/api/maps/graph_city_data.js")
+    assert response.status_code == 413
+    assert "bbox" in response.json()["error"]["message"]
+
+
+def test_graph_summary_still_works(client: TestClient) -> None:
+    response = client.get("/api/maps/graph_city_data.js?summary=1")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["nodes"] > 0
+    assert body["edges"] > 0
+
+
+# ---------------------------------------------------------- тайлы
+def test_tile_server_returning_html_is_rejected(client: TestClient) -> None:
+    """Ответ тайл-сервера проверяется: HTML ошибки не кэшируется как PNG."""
+    from unittest import mock
+
+    import shiftplan.services.api_logic as api_logic
+
+    fake = mock.MagicMock()
+    fake.__enter__.return_value = fake
+    fake.read.return_value = b"<html>rate limited</html>"
+    with mock.patch.object(api_logic.urllib.request, "urlopen", return_value=fake):
+        response = client.get("/api/tiles/19/1/1.png")
+    assert response.status_code == 502
+    assert "изображение" in response.json()["error"]["message"]
+
+
+class TestStartupEncoding:
+    """`python -m shiftplan.cli serve` не должен падать на консоли без кириллицы."""
+
+    def test_starts_with_cp1252_stdout(self) -> None:
         port = free_port()
         env = dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
         proc = subprocess.Popen(
-            [sys.executable, SERVER, "--port", str(port)],
+            [sys.executable, "-m", "shiftplan.cli", "serve", "--port", str(port)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=env,
@@ -232,7 +221,7 @@ class StartupEncoding(unittest.TestCase):
                     break
                 except (urllib.error.URLError, OSError):
                     time.sleep(0.25)
-            self.assertTrue(alive, "сервер не поднялся: %s" % (proc.poll(),))
+            assert alive, f"сервер не поднялся: {proc.poll()}"
         finally:
             proc.terminate()
             try:
@@ -240,8 +229,4 @@ class StartupEncoding(unittest.TestCase):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 out, err = proc.communicate()
-            self.assertNotIn(b"UnicodeEncodeError", (out or b"") + (err or b""))
-
-
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
+            assert b"UnicodeEncodeError" not in (out or b"") + (err or b"")

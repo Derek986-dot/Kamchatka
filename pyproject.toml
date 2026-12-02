@@ -92,7 +92,6 @@ target-version = "py310"
 extend-exclude = [
   "data",
   "web",
-  "backend",
   "native/hgs/build",
   ".worktrees",
 ]
@@ -119,10 +118,6 @@ ignore = [
   "E402", "E701", "E702", "E741", "B904", "B905", "F841", "SIM108",
   "SIM115", "S310", "S311", "S324", "S603", "S607", "UP031",
 ]
-"src/shiftplan/legacy_server.py" = [
-  "E402", "E701", "E702", "E741", "B023", "B904", "SIM115", "S310",
-  "S311", "S324", "S603", "S608", "UP031",
-]
 "src/shiftplan/analytics/**" = [
   "E701", "E702", "E741", "B023", "B904", "SIM115", "S310", "S311",
   "S324", "S608", "UP031",
@@ -141,6 +136,8 @@ ignore = [
 ]
 "src/shiftplan/plan.py" = ["E741"]
 "src/shiftplan/cli.py" = ["B904"]
+# Vulture whitelist intentionally references bare names to mark them as used.
+"vulture_whitelist.py" = ["B018", "F821"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -157,6 +154,12 @@ exclude = ["native", "web", "\\.venv", "\\.worktrees"]
 module = ["shiftplan.api.*", "shiftplan.core.*"]
 strict = true
 
+# Routers are thin glue over the legacy untyped services layer (see B-06);
+# calls into it are intentionally untyped until the services ratchet lands.
+[[tool.mypy.overrides]]
+module = "shiftplan.api.routers.*"
+disallow_untyped_calls = false
+
 # Ratchet plan (docs/typing-ratchet.md): remove one override per PR.
 [[tool.mypy.overrides]]
 module = [
@@ -167,7 +170,6 @@ module = [
   "shiftplan.simulator.*",
   "shiftplan.plan",
   "shiftplan.cli",
-  "shiftplan.legacy_server",
 ]
 ignore_errors = true
 
@@ -190,8 +192,19 @@ source = ["shiftplan"]
 branch = true
 
 [tool.coverage.report]
+fail_under = 64
 exclude_also = [
   "if TYPE_CHECKING:",
   "if __name__ == .__main__.:",
   "raise NotImplementedError",
 ]
+
+# ---------------------------------------------------------------------------
+# vulture (poe deadcode)
+# ---------------------------------------------------------------------------
+[tool.vulture]
+# Report only high-confidence findings. The 60% bucket is dominated by
+# framework hooks (FastAPI route handlers, pydantic fields/validators) that
+# are invoked via decorators/reflection; whitelisting those en masse would
+# hide real dead code. Deeper 60%-level cleanup is tracked as WEB-11.
+min_confidence = 90
