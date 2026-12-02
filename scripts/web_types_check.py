@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Generated SPA types check (T6.2).
 
-Regenerates TypeScript types from docs/openapi.json and fails on diff. Until the
-FastAPI app lands (WP4) there is no committed OpenAPI file, so the check reports
-SKIP instead of failing a task that cannot exist yet.
+Regenerates TypeScript types from the committed OpenAPI spec and fails on diff.
+Until the FastAPI app lands (WP4) there is no committed spec, so the check
+reports SKIP instead of failing a task that cannot exist yet.
 """
 
 import os
@@ -24,7 +24,7 @@ OUTPUT = os.path.join(WEB, "src", "api", "generated.ts")
 
 def main():
     if not os.path.isfile(SPEC):
-        print("web-types-check: SKIP -- docs/openapi.json missing (WP4 not merged yet)")
+        print("web-types-check: SKIP -- OpenAPI spec missing (WP4 not merged yet)")
         return 0
     npx = shutil.which("npx") or shutil.which("npx.cmd")
     if not npx:
@@ -43,7 +43,7 @@ def main():
                 existing = stream.read()
         if fresh != existing:
             print(
-                "web-types-check: docs/openapi.json и web/src/api/generated.ts расходятся; "
+                "web-types-check: OpenAPI spec и web/src/api/generated.ts расходятся; "
                 "запустите npm run gen:api",
                 file=sys.stderr,
             )
