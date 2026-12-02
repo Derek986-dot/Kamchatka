@@ -1,0 +1,28 @@
+{
+  "vehicles": [
+    {
+      "id": "tractor-01",
+      "type": "tractor",
+      "name": "Трактор с отвалом",
+      "capabilities": ["plow"],
+      "transit_speed_kmh": 25,
+      "service_speed_kmh": 10
+    },
+    {
+      "id": "plow-01",
+      "type": "snowplow",
+      "name": "Снегоуборщик",
+      "capabilities": ["plow"],
+      "transit_speed_kmh": 36,
+      "service_speed_kmh": 18
+    },
+    {
+      "id": "dump-01",
+      "type": "dump_truck",
+      "name": "Самосвал",
+      "capabilities": ["haul"],
+      "transit_speed_kmh": 45,
+      "service_speed_kmh": null
+    }
+  ]
+}

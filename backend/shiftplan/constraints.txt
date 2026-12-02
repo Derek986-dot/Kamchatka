@@ -1,4 +1,0 @@
-# Зафиксированные версии инструментов тестов/Excel (ALG-10).
-# Использование: pip install -e ".[test]" -c constraints.txt
-pytest==9.1.1
-openpyxl==3.1.5
