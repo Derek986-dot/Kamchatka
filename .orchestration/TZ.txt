@@ -1,0 +1,622 @@
+Snegoplan Remediation Spec (LLM-executable)
+This spec tells a coding agent exactly how to turn the Snegoplan (repo name: Kamchatka) pilot into a reviewer-ready project: FastAPI backend, a working HGS optimizer built and tested locally on the developer's Windows machine (no CI dependency), correct semantics, local quality gates, and in-repo documentation. Source facts come from the handoff review dated 2026-12-02; finding IDs F-xx and backlog IDs (MAP-xx, ALG-xx, WEB-xx) refer to it.
+0. Operating rules for the executing agent
+Read this section before touching code. These rules override your defaults.
+Order. Execute work packages in order WP0 → WP8. One work package (WP) = one git branch = one PR-sized change set. Inside a WP, one task = one commit. Commit style: type(scope): message (the repo already uses this, e.g. chore(demo): ...; keep the language of existing history).
+Verify, do not assume. After every task, run its Verify command and read the output. Never state a task is done without having seen the passing output. If a command cannot run (no network, missing tool), say so explicitly and record it in docs/BLOCKERS.md.
+No fabrication. If a fact is not in this spec or the repo, grep/read the code first. If still unknown, write UNKNOWN and either pick the default stated in this spec or add an entry to docs/BLOCKERS.md. Do not invent file paths, function names or numbers.
+Public contracts are frozen unless a task says otherwise: HTTP paths, JSON shapes of /api/plan, /api/plans/build, snapshot format shiftplan-snapshot/1, GPS CSV format. Additive fields are allowed (new keys only, never renamed or removed).
+Tests first for bugs. For every defect fix: write a failing regression test, then fix, then see it pass.
+Forbidden actions: rewriting git history; deleting or modifying data/maps/graph_city_data.js (Git LFS) or any file under data/; committing secrets; adding a dependency without justification in the commit body and pyproject.toml; leaving print-debugging or commented-out code; changing behavior inside a "move" commit (moves and refactors are separate commits).
+Windows first. The primary machine is Windows (C:\Users\Kaban4ick\projects\Kamchatka). Use pathlib, never hardcode / or \; open files with explicit encoding="utf-8"; never assume make, bash or sed exist. Linux must keep working.
+Time-boxing. If a single task is blocked for more than 30 minutes, record it in docs/BLOCKERS.md and move to the next independent task. The HGS gate (WP2) has its own timebox and fallback.
+Ask the human only for items in section 3 ("Owner decisions"). Everything else: decide using this spec and write an ADR.
+Output discipline. After each WP, produce a short report: what changed, commands run with results, what remains, any deviation from this spec.
+1. Goal and Definition of Done
+Goal: a reviewer can clone the repo, run five commands, see green tests, open the app, build a plan with every engine that is advertised as available, and read an accurate architecture description.
+Task runner: use poethepoet (tasks defined in pyproject.toml) so everything works on Windows without make. Invocation: uv run poe <task>.
+DoD (all MUST hold):
+#
+Criterion
+Verify command
+1
+Clean setup works from a fresh clone
+uv sync --all-extras
+2
+Python quality gate is green
+uv run poe check (ruff + mypy + pytest -m "not requires_hgs")
+3
+HGS builds locally and passes its own gate
+uv run poe hgs-build then uv run poe hgs-check
+4
+Full pytest including HGS tests is green locally
+uv run pytest -q
+5
+SPA builds and tests pass
+uv run poe web-check (npm ci, tsc, eslint, vitest, vite build)
+6
+App runs, serves the SPA, no silent legacy fallback
+uv run poe run then open http://127.0.0.1:8080/
+7
+API contract documented and in sync
+uv run poe openapi-check
+8
+No S1/S2 finding open (fixed, or documented ADR exception)
+section 6 checklist
+9
+No dangling references to deleted docs
+uv run poe docs-check
+10
+Secrets scan is clean
+uv run poe secrets-check
+CI (.github/workflows/ci.yml) is kept and MUST run the same poe tasks, but nothing is considered done until it passes locally.
+2. Decisions already made
+These resolve the "Unknowns" of the handoff. Record each as docs/adr/NNNN-title.md (context, decision, consequences) in WP0/WP8.
+ID
+Question
+Decision
+D1
+Multiple loaders (F-01)
+Support N loaders. Do not reject. Data model, validation and UI already allow N.
+D2
+Legacy frontend/
+Delete it after a parity check (WP6). The React SPA is the only frontend.
+D3
+Deployment
+Localhost by default. If bound to a non-loopback host, a bearer token is mandatory (WP5).
+D4
+Web framework
+FastAPI + Pydantic v2 + uvicorn (WP4).
+D5
+Analytics server
+Merge into the main app as router /api/analytics; SQLite stays. One process, one port.
+D6
+Python package name
+Keep shiftplan. Move to a src/ layout at repo root.
+D7
+Package manager
+uv with committed uv.lock; single root pyproject.toml.
+D8
+openpyxl
+Base dependency (F-30).
+D9
+HGS
+Primary: fix the C++ solver and build it locally (WP2). Fallback: Python lns engine (Appendix B) if the gate fails within the timebox.
+D10
+Docs location
+Documentation lives inside the repo under docs/. The Obsidian vault is a private mirror, not the source of truth. A reviewer has no access to it.
+D11
+ways_per_plow with HGS (F-03)
+Reject with HTTP 400 unsupported_parameter when engine=hgs and the field is present.
+D12
+options.hgs path override (F-15)
+Remove from the API. The binary comes only from settings or auto-discovery.
+3. Owner decisions (ask the human, once, up front)
+List these as questions in the first report and continue with the defaults in brackets if there is no answer.
+Project license? [no LICENSE file is added; note it in README as "all rights reserved" placeholder]
+Was a Polza API key ever committed (WEB-07)? [run the secrets scan on git history; if a hit appears, STOP and report; revocation and any history rewrite are human actions]
+Will the server ever run on a LAN? [no; localhost only]
+Is the Obsidian vault copy of the docs to stay? [yes, as a private mirror]
+4. Target architecture
+4.1 Principles
+Layering, one direction only: api → services → engines/domain → infra. domain MUST NOT import fastapi, starlette, http.server, sqlite3 or touch the filesystem directly.
+Engines behind one interface. SWGI, HGS (C++), LNS (Python) implement the same PlanEngine protocol and go through the same post-validation.
+Single source of truth for contracts: Pydantic models define the HTTP API. TypeScript types for the SPA are generated from the OpenAPI schema; they are never hand-written (fixes F-25).
+No hidden magic: no dynamic importlib of scripts from the server (F-26 style surprises); no silent fallbacks (UI, engine, files). Every fallback is explicit, logged, and visible in the response diagnostics.
+Config from environment via pydantic-settings, prefix SNEGOPLAN_. No module-level mutable globals except the cached GraphStore held in app state.
+Determinism preserved: SWGI output for identical input MUST stay byte-identical (snapshots and golden tests depend on it).
+4.2 Target repository layout
+Kamchatka/
+├─ pyproject.toml            # one file; extras: dev; poe tasks; ruff/mypy/pytest/coverage config
+├─ uv.lock                   # committed
+├─ .pre-commit-config.yaml   # ruff, ruff-format, gitleaks, end-of-file, check-added-large-files
+├─ .gitattributes            # LFS for data/maps/*.js; eol=lf for source
+├─ src/shiftplan/
+│  ├─ core/                  # config.py, logging.py, timeutil.py, version.py
+│  ├─ domain/                # model, router, policy, quality, loading, plows (SWGI), city_graph, snapshot
+│  ├─ engines/               # base.py (PlanEngine Protocol, PlanResult), swgi.py, hgs_cpp.py, lns.py, validate.py
+│  ├─ services/              # planning.py, graph_store.py, tiles.py, excel.py, demo.py, contractors.py
+│  ├─ analytics/             # gps, match, compare, calibration, policy_learning, workflow, protocol, repo.py (SQLite)
+│  ├─ api/
+│  │  ├─ app.py              # create_app(settings) -> FastAPI; lifespan; middleware; static mount
+│  │  ├─ deps.py             # Depends providers: settings, graph_store, planner, analytics_repo
+│  │  ├─ errors.py           # ApiError, handlers, error envelope
+│  │  ├─ security.py         # bearer token, origin/content-type checks, body-size limit
+│  │  ├─ schemas/            # pydantic: common, problem, plan, requests, responses, analytics
+│  │  └─ routers/            # health, contractors, plans, maps, tiles, examples, city, analytics
+│  └─ cli.py                 # typer: serve, plan, snapshot, analytics import, demo-regen, openapi
+├─ native/hgs/               # C++17 sources (moved from backend/hgs/core), CMakeLists.txt, tests/, scripts/
+├─ web/                      # React SPA (only frontend). src/api/generated.ts from OpenAPI
+├─ data/                     # unchanged
+├─ scripts/                  # build_hgs.ps1, build_hgs.sh, dev helpers (all covered by tests or deleted)
+├─ tests/{unit,integration,contract,golden,e2e}/
+├─ docs/                     # architecture.md, api.md, openapi.json, runbook.md, data.md, adr/, algorithms/
+└─ .github/workflows/ci.yml  # mirrors the poe tasks
+The move to this layout is ONE commit made only with git mv plus mechanical import and path fixes. No logic changes in that commit. Old paths: backend/shiftplan/shiftplan/* → src/shiftplan/* (split into domain/, engines/, services/ in a second mechanical commit), backend/hgs/core → native/hgs, backend/hgs/tests → native/hgs/tests, backend/api/server.py is replaced by src/shiftplan/api/ (WP4), backend/city_map.py is deleted after callers use shiftplan.domain.city_graph.
+4.3 Component specifications
+Settings (core/config.py, pydantic-settings, env prefix SNEGOPLAN_):
+Field
+Default
+Meaning
+host
+127.0.0.1
+Bind address. Non-loopback requires token.
+port
+8080
+One port for API, SPA and analytics.
+token
+None
+Bearer token for all /api/* except /api/health when set.
+data_dir
+<repo>/data
+Root of examples, maps, contractors, tiles.
+hgs_bin
+None
+Explicit HGS binary; else auto-discovery (see WP2).
+default_engine
+swgi
+Must be an available engine.
+plan_concurrency
+2
+Max concurrent heavy plan computations (semaphore).
+max_body_mb
+32
+Request body limit.
+allowed_origins
+["http://localhost:5173","http://127.0.0.1:5173"]
+CORS allow-list (exact origins, no wildcard).
+tiles_proxy
+false
+Allow fetching from OSM when a tile is not cached.
+tiles_cache_max_mb
+500
+Global cap on the tile cache (LRU by mtime).
+analytics_db
+<data_dir>/analytics.sqlite
+SQLite path; created on first use by the app.
+GraphStore (services/graph_store.py): loads data/maps/graph_city_data.js once (parse window.GRAPH_DATA= payload), keeps nodes and edges in memory, builds a spatial index (uniform grid over node coordinates and per-edge bounding boxes; shapely.STRtree is allowed if added as a dependency), and exposes nearest_node(lon, lat), edges_in_bbox(bbox, priority_max), core_clip(bbox, radius_m) (LRU-cached, key = rounded bbox + radius), summary(). Warm-up runs in a background thread at startup so the first request does not pay the 52 MB parse; requests that arrive before warm-up completes wait on an event with a timeout and then return 503 graph_loading.
+PlanEngine (engines/base.py):
+class PlanEngine(Protocol):
+    name: str
+    def available(self) -> EngineStatus: ...      # (ok: bool, reason: str | None, version: str | None)
+    def solve(self, problem: Problem, params: EngineParams) -> PlanResult: ...
+EngineParams = {time_limit_s: float, seed: int, options: dict}. PlanResult = typed plan + metrics + diagnostics (list of {level, code, message}). engines/validate.py::post_validate(problem, result) MUST run for every engine and check: every required task visited exactly once; no vehicle timeline overlaps itself; segment times agree with Router within tolerance (reuse the tolerance already used by hgs_plows.py); width feasibility (vehicle_width + clearance_m <= edge.width_m); every load event references an existing windrow, loader and truck. A failure raises EngineError(code="post_validation_failed").
+PlanningService (services/planning.py): resolves the engine from the registry, enforces plan_concurrency with a threading.BoundedSemaphore, runs blocking work in a worker thread (endpoints are plain def, so Starlette already runs them in its threadpool), and applies the optional SWGI fallback: if the request sets fallback=true and the HGS/LNS engine raises EngineError, run SWGI and add a diagnostic engine_fallback. Never fall back silently.
+ExcelService (services/excel.py): validate before parsing. Open with zipfile.ZipFile; reject if entry count > 2000, total uncompressed size > 50 MB, or any entry compression ratio > 100 (F-14). Write the upload to TemporaryDirectory() under the fixed name input.xlsx (the client filename is ignored for paths, only echoed back as metadata; F-08, F-09). Parse with openpyxl read_only=True, data_only=True.
+Error envelope (all non-2xx JSON responses, additive over today's shape):
+{"ok": false, "error": {"code": "engine_unavailable", "message": "HGS binary not found", "details": null, "request_id": "c1f0..."}}
+Rules: validation errors → 400 invalid_request with Pydantic loc/msg in details; unknown path → 404 not_found; wrong method → 405 with Allow; non-JSON POST → 415 unsupported_media_type; too large → 413 payload_too_large; engine unavailable or infeasible input → 422; engine process failure or tile upstream failure → 502; unexpected exception → 500 internal_error with a generic message and request_id (full traceback only in the server log; fixes F-11).
+Security middleware (api/security.py): (a) reject any POST without Content-Type: application/json or multipart/form-data where a route declares it (F-12); (b) CORS via CORSMiddleware with the exact origins from settings (F-13); (c) body-size limit; (d) when token is set, require Authorization: Bearer <token> (constant-time compare); (e) at startup, if host is not loopback and token is empty → refuse to start with a clear message (F-10, D3); (f) simple in-memory token-bucket rate limit on /api/plan, /api/plans/build, /api/tiles (defaults: 30 plan requests/min, 600 tile requests/min per client IP).
+Static serving: mount web/dist with StaticFiles(html=True) at /. If web/dist/index.html is missing, the app MUST still start, GET / returns an HTML page that says "SPA is not built: run uv run poe web-build" with HTTP 503, and /api/health reports ui: false (F-26). There is no legacy fallback.
+Health (GET /api/health) response, additive:
+{"status":"ok","api_version":"1","version":"0.1.0","default_engine":"swgi",
+ "engines":[{"name":"swgi","available":true},{"name":"hgs","available":true,"version":"<build hash>","path":"..."},{"name":"lns","available":true}],
+ "excel":true,"ui":true,"graph":"ready|loading","max_body_mb":32}
+OpenAPI: served at /api/openapi.json and /api/docs. A committed copy lives at docs/openapi.json; poe openapi-check regenerates it and fails on any diff.
+5. Work packages
+Each task has Do, Verify, and where useful Do not. Paths use the CURRENT layout until the move commit in WP1 is done; after that use the target layout from section 4.2.
+WP0 — Make the repository honest (target: 0.5–1 day)
+T0.1 Resolve the dirty working tree. The tree has 34 deleted tracked *.md, a modified README.md and a modified backend/shiftplan/tests/test_version.py.
+Do: do NOT commit the deletions blindly. Run git status and git diff --stat. Restore all deleted markdown into the index: git restore --source=HEAD --staged --worktree -- "*.md" (keep README.md and test_version.py changes). Then curate: for each restored file decide KEEP (still accurate, moves to docs/ in WP8), or DROP (obsolete; deletion is committed with a one-line reason in the commit body). Never lose content that exists only in these files: the HGS spec (backend/hgs/SPEC.md), CONTRACT.md, GPS_CSV.md, docs/API.md, backend/hgs/core/README.md are KEEP and move to docs/ in WP8.
+Verify: git status --short shows only intended changes; each logical change is its own commit.
+Do not: delete anything under data/.
+T0.2 Create a clean environment. The existing .venv belongs to another project (Python 3.15.2, stale editable .pth pointing to the deleted src/).
+Do: add .venv to .gitignore if missing; delete the stale .venv; run uv python install 3.12 and uv venv --python 3.12. Keep requires-python = ">=3.10" in pyproject.toml.
+Verify: uv run python -c "import sys; print(sys.version)" prints 3.12.x.
+T0.3 Single root pyproject.toml + uv.lock (D6, D7, D8). Merge backend/shiftplan/pyproject.toml into a root pyproject.toml. Base dependencies: fastapi, uvicorn[standard], pydantic>=2, pydantic-settings, httpx, openpyxl, typer, tzdata; sys_platform == 'win32'. Dev group: pytest, pytest-cov, ruff, mypy, poethepoet, httpx (TestClient), pre-commit, openapi-spec-validator. Do not add other dependencies in this task.
+Verify: uv sync --all-extras succeeds on a clean venv; uv run python -c "import openpyxl, fastapi" succeeds.
+T0.4 Fix dangling doc references (F-33). The handoff lists ~20 file:line hits for docs/API.md, CONTRACT.md, GPS_CSV.md, hgs/SPEC.md, backend/hgs/core/README.md, docs/legacy/ANALYTICS.md. Docs themselves move in WP8, so in this task only add the docs-check tool.
+Do: write scripts/check_docs_refs.py: scan all text files for backticked or plain references to *.md, resolve each against the repo, and exit 1 if a referenced markdown file does not exist. Wire it as poe docs-check. Expect failures now; they are fixed in WP8 T8.2.
+Verify: uv run poe docs-check runs and lists the known offenders from the handoff.
+T0.5 ADR scaffold. Create docs/adr/0000-template.md and ADRs 0001–0004 for D1, D2, D4, D9 (short: context, decision, consequences). Verify: files exist and are linked from docs/README.md (created in WP8; for now just create the files).
+WP1 — Layout, task runner, collectable tests (target: 1 day)
+T1.1 Layout move (mechanical). Execute section 4.2 with git mv only: backend/shiftplan/shiftplan → src/shiftplan, backend/shiftplan/tests → tests/unit, backend/hgs/core → native/hgs, backend/hgs/tests → native/hgs/tests, tests/backend → tests/integration, tests/e2e stays. Fix imports and relative paths mechanically. Keep backend/api/server.py in place until WP4 (move it to src/shiftplan/legacy_server.py temporarily so tests keep running; it is deleted in WP4).
+Verify: uv run pytest -q -m "not requires_hgs" has the same pass count as before the move (162 passed + the 2 previously uncollectable modules now collected). Record before/after counts in the commit body.
+Do not: change any logic or test assertion in this commit.
+T1.2 Split src/shiftplan into domain/, engines/, services/ (second mechanical commit). Mapping: model, router, policy, quality, loading, plows, city_graph, snapshot, timeutil → domain/ (timeutil → core/); hgs_plows → engines/hgs_cpp.py; the SWGI entry point from plan.py → engines/swgi.py (leave plan.build_plan as a thin facade that calls the registry, for compatibility); xlsx_io → services/excel.py. Provide re-export shims ONLY if tests need them; mark with # TODO(remove-shim) and delete in WP4.
+Verify: same test counts as T1.1.
+T1.3 Task runner. Add to [tool.poe.tasks] in pyproject.toml:
+Task
+Command
+setup
+uv sync --all-extras
+run
+python -m shiftplan.cli serve
+dev
+run API with --reload (SPA dev server is started separately: npm run dev in web/)
+lint
+ruff check . and ruff format --check .
+typecheck
+mypy src
+test
+pytest -q -m "not requires_hgs"
+test-all
+pytest -q
+cov
+pytest --cov=shiftplan --cov-report=term-missing -m "not requires_hgs"
+check
+sequence: lint, typecheck, test
+hgs-build / hgs-check / bench
+defined in WP2
+web-build / web-check
+defined in WP6
+openapi-check, docs-check, secrets-check
+defined in WP4, WP0/WP8, WP7
+Verify: uv run poe check runs end to end (it may fail on lint/mypy findings; initial config is permissive: see T1.4).
+T1.4 Ruff, mypy, pytest config. In pyproject.toml: ruff rules E,F,I,B,UP,SIM,S (ignore S101 in tests), line length 100, target py310. mypy: strict = true for shiftplan.api, shiftplan.engines, shiftplan.services, shiftplan.core; for legacy shiftplan.domain and shiftplan.analytics start with ignore_errors = true per-module overrides and a ratchet plan (remove one override per later PR). pytest: register markers requires_hgs, slow, e2e; testpaths = ["tests"].
+Verify: uv run poe lint and uv run poe typecheck are green (fix findings with minimal mechanical edits; do not alter behavior).
+T1.5 Make Excel tests collectable and green (F-30, F-38). With openpyxl as base dependency, the two uncollectable modules (test_edge_cases.py, test_excel_roundtrip.py) and test_cli_snapshot_from_xlsx_swgi MUST pass. Also add a startup self-check: /api/health field excel is true iff import openpyxl works.
+Verify: uv run pytest -q -m "not requires_hgs" → 0 errors, 0 failures; total collected = 178 minus deselected.
+T1.6 Version single source (F-43). shiftplan.__version__ reads from package metadata (importlib.metadata); web/package.json version is checked by tests/unit/test_version.py against pyproject.toml.
+Verify: uv run pytest tests/unit/test_version.py -q.
+WP2 — HGS: build it locally and prove it works (target: 2–3 days, hard timebox)
+Known facts (from the handoff): the C++17 solver exists (backend/hgs/core/: main.cpp, hgs.cpp, instance.cpp, JSON header, CMakeLists.txt; moved to native/hgs/ in T1.1). The binary is not built locally (backend/hgs/core/build does not exist), so engine=hgs returns 422 and 11 tests marked requires_hgs are skipped. CI builds it, but CI is NOT accepted as proof. Process contract: hgs - - reads JSON from stdin and writes JSON to stdout; fallback hgs in.json out.json in an ASCII temp dir. Default parameters (instance.hpp:20-31): weights latency 1.0, deadhead 1.0, waiting 0.5, overtime 1000.0, makespan 0.0; timeLimit=10 s, seed=1, popMin=25, popGen=40, maxIterNoImprove=20000, granularK=20, nbElite=4, nbClose=5. Python adapter: hgs_plows.py (becomes engines/hgs_cpp.py); it builds one HGS class per plow, checks width feasibility, protects unreachable legs with sentinels, and post-validates exact-once visits and Router-consistent times.
+Unknown (do not assume): whether the solver builds cleanly with the local toolchain, whether its solutions beat SWGI, how long it takes on real sizes (district demo: up to 450 tasks), and whether it behaves on Windows with Cyrillic ids and paths. The first task measures reality; the rest react to it.
+T2.1 Record the baseline failure. Create docs/algorithms/hgs-diagnosis.md. Run, in this order, and paste the exact outputs: cmake --version, ninja --version, where cl, where g++, uv run pytest -q -m requires_hgs -rs. Then attempt the build (T2.2). Record every error verbatim.
+Unverified hypotheses to test (check each, mark confirmed or refuted): (1) no C++ compiler or CMake installed; (2) a multi-config CMake generator (Visual Studio) puts the binary in build/Release/hgs.exe while the adapter looks only at build/hgs.exe; (3) Windows text-mode stdio corrupts the JSON stream (CRLF translation, Ctrl-Z) in hgs - -; (4) file mode with a non-ASCII path fails because std::ifstream uses the ANSI code page; (5) the solver ignores timeLimit in some phase (construction or local search) and runs too long; (6) the C++ objective differs from the Python objective (different travel-time model), so "better" solutions are not better.
+T2.2 Toolchain and one-command build. Pick ONE toolchain and document it in docs/algorithms/hgs.md:
+Option A (recommended): MSVC. Install "Visual Studio 2022 Build Tools" with workload "Desktop development with C++" (includes MSVC, CMake and Ninja). Configure: cmake -S native/hgs -B native/hgs/build -G Ninja -DCMAKE_BUILD_TYPE=Release, build: cmake --build native/hgs/build. The script MUST locate vcvars64.bat via vswhere.exe so it works from a plain PowerShell.
+Option B: MSYS2 UCRT64. pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja, same CMake commands inside the UCRT64 shell.
+Write scripts/build_hgs.ps1 (Windows) and scripts/build_hgs.sh (Linux). Both: detect the toolchain, configure with Ninja (single-config, so output is always native/hgs/build/hgs[.exe]), build, run the binary smoke check, and write native/hgs/build/BUILD_INFO.json with {git_sha, source_hash, compiler, compiler_version, flags, built_at}. Wire poe hgs-build to the right script by platform. Add native/hgs/build/ to .gitignore. Do not commit binaries.
+Verify: uv run poe hgs-build exits 0 on the clean machine and native/hgs/build/hgs.exe exists.
+T2.3 Compiler hygiene. In native/hgs/CMakeLists.txt: C++17, -O2 -DNDEBUG (GCC/Clang) or /O2 (MSVC), warnings on (-Wall -Wextra or /W4). Fix every warning that signals undefined behavior or narrowing in solver code. Add an optional CMake option HGS_SANITIZE (-fsanitize=address,undefined on Linux; /fsanitize=address on MSVC) and run the C++ harness once under it; fix findings. Verify: build with and without the option; harness passes.
+T2.4 Run the existing solver harness. native/hgs/tests/run_tests.py (with gen.py, stubs, baselines) is the C++ level test suite. Run it against the new binary. Verify: uv run python native/hgs/tests/run_tests.py exits 0. If baselines mismatch, determine whether the baseline or the solver is wrong; do not silently regenerate baselines: record the reason in the commit body.
+T2.5 Windows I/O hardening (hypotheses 3 and 4).
+In main.cpp, on _WIN32 call _setmode(_fileno(stdin), _O_BINARY) and _setmode(_fileno(stdout), _O_BINARY) before any I/O; read stdin fully as bytes; write JSON as UTF-8 bytes.
+Define and document exit codes by reading main.cpp first; if they are not defined, define them: 0 ok, 2 invalid input JSON/schema, 3 infeasible instance, 4 internal error. Error details are written to stderr as one JSON line {"code","message"}. The adapter maps them to EngineError codes hgs_invalid_input, hgs_infeasible, hgs_internal.
+Keep file mode (hgs in.json out.json) but the adapter uses it only as fallback and only inside an ASCII-only temp directory created with tempfile.TemporaryDirectory(dir=<ascii root>); on Windows the ASCII root is %SystemDrive%\\snegoplan_tmp created on demand.
+Verify: new tests tests/contract/test_hgs_io.py: (a) instance with Cyrillic vehicle/edge ids (Погрузчик-01) round-trips byte-exact; (b) TEMP/TMP set to a directory with Cyrillic characters still works; (c) stdout contains no \r bytes.
+T2.6 Time limit and process control (hypothesis 5).
+Solver MUST check wall-clock against timeLimit in the construction phase, in every local-search pass and between generations. Add a unit test in the C++ harness with timeLimit=1 on a large instance asserting wall time ≤ 1 s + 0.5 s.
+Add a deterministic budget parameter maxIter (total HGS iterations; JSON key params.maxIter, optional). When present, termination is by iterations only (still bounded by timeLimit). Tests use maxIter for determinism.
+Adapter: subprocess.Popen with a hard timeout time_limit_s + 5 s; on Windows use creationflags=subprocess.CREATE_NEW_PROCESS_GROUP; on timeout terminate, wait 2 s, then kill; raise EngineError(code="hgs_timeout"). Never leave an orphan process.
+Verify: tests/contract/test_hgs_timeout.py starts a run with a tiny hard timeout and asserts that no hgs.exe process remains (use psutil in tests only, add to dev group).
+T2.7 Single objective function (hypothesis 6). Implement domain/quality.py::objective(plan, weights) -> ObjectiveBreakdown computed ONLY from the produced timelines (latency, deadhead, wait, overtime, makespan with the weights above). SWGI and HGS results are compared with this one function; solver-reported numbers are informational. Add evaluate mode to the solver input (optional mode: "evaluate" plus routes) that returns the C++ objective of given routes without searching. Test: feed the SWGI routes through evaluate and assert |cpp_objective - python_objective| <= 1e-6 * max(1, python_objective). If this fails, the cost models differ: fix the solver or the adapter before any quality work.
+T2.8 Adapter as a PlanEngine (engines/hgs_cpp.py). Discovery order (first hit wins): SNEGOPLAN_HGS_BIN; native/hgs/build/hgs[.exe]; native/hgs/build/Release/hgs.exe; hgs on PATH. available() returns the version from BUILD_INFO.json and the resolved path. Remove the options.hgs path override (D12). Keep the existing feasibility checks and add the shared post_validate. Verify: uv run pytest -q -m requires_hgs → all 11 tests pass with zero skips.
+T2.9 Benchmarks and the quality gate. Create scripts/bench_engines.py and tests/golden/bench/ with five fixed instances (generate with gen.py where possible and commit the JSON):
+ID
+Instance
+Purpose
+B1
+data/examples/input.json (64 windrows, 1 plow class)
+small real example
+B2
+synthetic, ~150 tasks, 3 plows
+medium
+B3
+district-like, 450 priority-1 named edges, contractor fleet
+the demo size
+B4
+heterogeneous plows with different blade widths and some edges too narrow for some plows
+feasibility logic
+B5
+instance with unreachable edges and a closed policy (skip)
+sentinel logic
+Every instance runs with SWGI, and with HGS at time_limit_s=10 for seeds 1, 2, 3. The script prints a table (objective breakdown, wall time, unassigned tasks) and writes docs/algorithms/bench-results.md with date, machine, compiler, git SHA.
+HGS passes the gate only if ALL hold:
+Gate
+Condition
+G1
+post_validate passes on 100% of runs
+G2
+HGS objective ≤ SWGI objective on every instance and every seed (tolerance 1e-6)
+G3
+Mean improvement over SWGI ≥ 3% across instances with ≥ 100 tasks (B2, B3, B4)
+G4
+Wall time ≤ time_limit_s + 3 s on every run
+G5
+Same seed and same maxIter give identical objective in 3 repeated runs
+G6
+50 randomized instances (gen.py seeds 1–50) each finish or return a structured hgs_infeasible; no crash, no hang
+G7
+Cyrillic ids and non-ASCII TEMP pass (T2.5)
+Wire poe hgs-check = harness + contract tests + bench --quick (B1, B2; gates G1, G2, G4, G5). poe bench = full run (all gates).
+T2.10 If a gate fails: tuning ladder (use at most 1 day). In order: (1) warm start: add optional initial_routes to the input and insert them as an individual of the initial population — feed the SWGI solution; this alone usually secures G2. (2) Tune granularK, popMin, popGen, nbElite, nbClose on B2–B4 with a small grid; keep the best defaults and document them. (3) Re-check the objective parity test (T2.7). (4) Re-run G1–G7.
+T2.11 Decision point (end of timebox, 3 working days after T2.1).
+All gates pass → HGS is a supported engine: available: true, UI selector enabled (WP6), docs/algorithms/hgs.md final, ADR-0005 "HGS supported".
+Any of G1–G5 still fails → do NOT keep fighting the C++ code. Record measurements in ADR-0005, mark HGS available: false, reason: "quality gate not met" unless SNEGOPLAN_ENABLE_EXPERIMENTAL=1, and implement the Python lns engine (Appendix B). The shared bench, objective and post-validation make the replacement measurable.
+T2.12 District demo parameters (F-07, F-03, F-06). Move the hardcoded HGS district constants (core radius steps 1.5–3 km, up to 450 priority-1 named edges, time_limit_s=6, seed=1, synthetic vehicle specs) into HgsDistrictConfig (Pydantic) in services/demo.py. Vehicle counts come from the contractor (plows, loaders, trucks in data/contractors.json). ways_per_plow with engine=hgs → 400 unsupported_parameter (D11). The HGS demo response MUST NOT return empty analytics.gps/deviations silently: return analytics: null and a diagnostic analytics_not_available; the SPA handles null (WP6). Verify: tests/integration/test_scenarios.py is extended with an HGS district case marked requires_hgs.
+WP3 — Correctness: kill the silent wrong results (target: 1–2 days)
+T3.1 Multi-loader scheduling (F-01, D1). Evidence: loading.py:49-52 and plan.py:94 use only problem.loaders[0]; the API accepts loaders in [0, 50]. Reproduction: duplicate the loader in data/examples/input.json (Погрузчик-01, Погрузчик-02) → plan has one loader timeline and metrics identical to the single-loader run (loaded_m3=1909.8, leftover_m3=1354.2, loads=144, windrows=64).
+Step 1 (test first): add tests/unit/test_multi_loader.py: (a) two loaders → plan contains two loader timelines, each non-empty; (b) with trucks increased so trucks are not the bottleneck (for example 3× the example count), loaded_m3 with two loaders is strictly greater than with one, and leftover_m3 is strictly smaller; (c) no windrow volume is loaded twice: sum of loads[].volume_m3 per windrow_id ≤ windrow volume_m3; (d) no loader has overlapping load events; (e) the single-loader result is byte-identical to the pre-change golden output (regression: record a golden JSON of the current single-loader plan BEFORE editing).
+Step 2 (algorithm, in domain/loading.py): keep the event-driven simulation; replace the single loader with a pool. State per loader: free_at_s, position_node. The windrow queue ordering is unchanged (readiness, then priority corridor, then id). For the next windrow, choose the loader minimizing start = max(loader.free_at_s, windrow.ready_s, ...); tie-break by loader id. Reuse the existing per-loader load duration formula (bucket_m3, cycle_s) and the existing truck selection (earliest arrival; trip must fit before shift end). Each loads[] event carries its loader_id. Loader availability windows (shift_start_s, shift_end_s) are respected per loader.
+Step 3 (output, in plan.py/engine facade): emit one vehicles[] entry per loader (class loader); metrics.total keys unchanged; add optional metrics.loaders = {<loader_id>: {loads, loaded_m3, busy_s, idle_s}}.
+Step 4: remove the reproduction bug from the handoff by adding the exact scenario as a test in tests/integration/test_scenarios.py.
+Verify: uv run pytest tests/unit/test_multi_loader.py -q and the full uv run poe test.
+T3.2 loaders bound (F-02). loaders min is 1 everywhere (schema ge=1, le=50). Verify: POST /api/plans/build with loaders=0 returns 400 invalid_request, never a downstream ApiError.
+T3.3 Engine label and parameters (F-03, F-05). Every plan response carries the true engine name actually used (including after fallback) and diagnostics. Verify: tests for /api/plan and /api/plans/build assert engine equals the requested or the fallback engine and that ways_per_plow with engine=hgs yields 400 unsupported_parameter.
+T3.4 Plan response schema test. Add tests/contract/test_plan_schema.py that validates responses of /api/plan and /api/plans/build against the Pydantic models: timeline segments always have geometry; metrics.total keys present on /api/plan; dump/depot placement present; demo-plan payload (no metrics) is explicitly modeled as DemoPlan with metrics: null. This closes the frontend/backend typing drift (F-25).
+T3.5 Demo artifacts cannot drift (F-29). Move scripts/make_demo_routes.py logic into src/shiftplan/services/demo.py and expose uv run poe demo-regen, which regenerates data/examples/demo_plan_city.json and demo_gps_city.json TOGETHER from one seed and writes a shared graph_version and generated_at into both. Add a test asserting both files have the same graph_version and that graph_version equals the current graph's hash.
+WP4 — Backend migration to FastAPI (target: 2–3 days)
+Goal: replace backend/api/server.py (stdlib ThreadingHTTPServer, 1,173 lines, hand-written router) with the application in section 4 without changing any observable behavior except the documented additions.
+T4.1 Freeze behavior. Port the two stdlib suites to fastapi.testclient.TestClient first: tests/integration/test_server_hardening.py (15 tests: CORS, HEAD/405, full=1 413, path escape, tiles, cp1252 stdout) and test_scenarios.py (13 tests). Keep every assertion; only the client changes. Run them against the OLD server code path through the TestClient-compatible shim only if trivial; otherwise write them against the new app and use the old results from the handoff as the spec. These tests are now the contract.
+T4.2 Skeleton. Create api/app.py (create_app(settings=None)), core/config.py, api/errors.py, api/security.py, api/deps.py. Lifespan: build GraphStore (warm-up thread), tile cache, planning service, analytics repo (lazy). Middleware order: request-id → body-size limit → CORS → auth/rate-limit → gzip (for JSON > 1 KB).
+T4.3 Routers. Port in this order, running the contract tests after each:
+Router
+Endpoints
+Notes
+health.py
+GET /api/health
+additive fields (section 4.3)
+contractors.py
+GET /api/contractors
+tolerate array or {contractors: [...]} as today
+examples.py
+GET /api/examples, GET /api/examples/{name}
+name validated against data/examples/*; .json parsed, others streamed
+maps.py
+GET /api/maps, GET /api/maps/{name}
+query params summary, format=geojson, bbox, max_edges, priority_max, simplify, nodes, full; keep 413 above 8 MiB without full=1; viewport query uses GraphStore index
+tiles.py
+GET /api/tiles/{z}/{x}/{y}.png
+httpx.AsyncClient, 20 s timeout, PNG/JPEG/WebP magic check, atomic write, global cache cap, proxy only if tiles_proxy
+plans.py
+POST /api/plan, POST /api/plans/build, GET /api/plans/demo
+request models with the ranges plows 1–50, loaders 1–50, trucks 1–200, ways_per_plow 1–20, snow_cm 0–60; engine is an enum of registered engines; input_path still restricted to data/examples
+city.py
+POST /api/city/adapt
+{graph, scenario, snow_cm?} → {ok, input, diagnostics}
+analytics.py
+GET /api/analytics/demo, plus the dashboard JSON protocol from analytics/protocol.py under /api/analytics/*
+replaces the standalone analytics.web server (D5)
+T4.4 Endpoint style. Heavy endpoints are plain def (run in Starlette's threadpool); only tile proxying and I/O-only endpoints are async def. Every route declares response_model and responses={...} for the error envelope so the OpenAPI document is complete. HEAD on /api/* keeps returning 405 with Allow: GET, POST, OPTIONS (tested today); PUT/PATCH/DELETE return 405.
+T4.5 Analytics dashboard (D5, F-28, XSS UNKNOWN). The 1,557-line inline HTML/JS/CSS in analytics/web.py is split into src/shiftplan/api/templates/ (Jinja2 with autoescape ON) and static/, OR rebuilt as an SPA page (preferred if time allows, because it removes server-side HTML entirely). In both cases: all user-supplied text (operator review reasons, tracker ids, filenames) is escaped; add tests that post <script>alert(1)</script> and a CSV-injection string (=HYPERLINK(...)) through the operator-review path and assert the rendered/exported output is inert (leading ' for CSV cells starting with =, +, -, @). SQLite access goes through analytics/repo.py with parameterized queries only; add a test that greps the package for string-formatted SQL.
+T4.6 CLI and entry points. shiftplan serve (host/port/engine/token flags mapped to settings), shiftplan plan, shiftplan snapshot, shiftplan analytics import, shiftplan demo-regen, shiftplan openapi (prints the schema). Register [project.scripts] shiftplan = "shiftplan.cli:app". The old python backend/api/server.py entry is removed; README shows the new one.
+T4.7 Delete the old server. After all contract tests pass on the new app: delete backend/api/, backend/city_map.py, the temporary legacy_server.py, the re-export shims from T1.2, and the scripts/make_demo_routes.py dynamic import. Verify: grep -rn "http.server\|ThreadingHTTPServer" src returns nothing.
+T4.8 OpenAPI snapshot. poe openapi-check: dumps app.openapi() to docs/openapi.json, validates with openapi-spec-validator, and fails if the committed file differs. Verify: command exits 0 after a regenerate-and-commit.
+Acceptance for WP4: all 28 ported tests pass; uv run poe check green; GET /api/docs renders; SPA works against the new server (manual smoke: build a demo plan, open Excel import, view analytics demo).
+WP5 — Security and performance (target: 1–2 days)
+T5.1 Threat model doc docs/security.md: assets (data tree, planning CPU, tile proxy), actors (local dispatcher; hypothetical LAN user), decisions D3/D12, list of controls below. Short, factual.
+T5.2 Controls (implemented in api/security.py, section 4.3). Token required for non-loopback bind (F-10); JSON content-type enforced on all POST (F-12); exact-origin CORS from settings (F-13); body limit; rate limits; generic 500 messages with request_id (F-11); XLSX limits (F-14); fixed temp filename and TemporaryDirectory for Excel and HGS file mode (F-08, F-09); no executable path from the client (F-15). Each control gets one test in tests/integration/test_security.py:
+Test
+Assertion
+filename traversal
+POST /api/plan with filename="../../probe.bin" writes nothing outside the temp dir; response succeeds or fails cleanly; no file probe.bin appears anywhere under the repo
+temp cleanup
+after a plan from Excel, the temp directory created for it no longer exists (assert via a monkeypatched TemporaryDirectory registry)
+zip bomb
+a crafted XLSX with ratio > 100 or > 2000 entries → 400 invalid_xlsx before openpyxl is called
+500 leak
+forcing an internal error returns the generic message and a request_id; the exception text is absent from the body
+content type
+POST with text/plain and no Origin → 415
+CORS
+Origin: http://localhost:9999 is NOT allowed unless listed in settings; foreign origins → 403 on POST
+bind guard
+create_app / serve with host=0.0.0.0 and no token refuses to start
+options.hgs
+request containing options.hgs is rejected with 400 unsupported_parameter
+T5.3 Secrets (F-16, WEB-07). Add gitleaks (pre-commit hook and poe secrets-check running gitleaks detect --no-banner --redact). Run it on the whole history once. If it finds anything, STOP and report to the human; revocation and history rewriting are human decisions (section 3). Add .gitleaks.toml only for documented false positives. Verify: uv run poe secrets-check exits 0 or the report lists findings for the human.
+T5.4 Spatial index and caches (F-18, F-19). Implemented in GraphStore (section 4.3): grid index for nodes (nearest_node O(1) average), bounding boxes per edge, core_clip cache keyed by (rounded_bbox, radius_m). _hgs_district_plan (now in services/demo.py) MUST NOT scan all edges per request. Add a pytest benchmark-style test with a threshold, not a flaky timer: assert that nearest_node for 1,000 random points on the full graph completes in under 1 s, and that a second core_clip call with the same key is served from cache (call counter). Verify: tests pass; record before/after timings for one HGS-district request in the PR description.
+T5.5 Concurrency (F-17). Replace the global PLAN_LOCK with plan_concurrency semaphore (section 4.3). SWGI is deterministic and has no shared mutable state, so parallel SWGI requests are allowed. HGS runs are independent processes with unique temp dirs, so parallel HGS runs are allowed up to the semaphore. Add tests/integration/test_concurrency.py: fire 4 parallel SWGI builds and assert all return 200 with identical plans for identical inputs.
+T5.6 Payload size (F-20). GET /api/plans/demo and /api/analytics/demo serve gzip (middleware) and ETag + Cache-Control: max-age=300; delete frontend/js/data-demo.js together with the legacy UI (WP6). Verify: second request with If-None-Match returns 304.
+T5.7 Tile cache cap (F-21). Global size cap with LRU eviction by mtime (setting tiles_cache_max_mb), evicting at write time. Test with a tiny cap.
+WP6 — Frontend (React SPA only) (target: 1–2 days)
+T6.1 Make the SPA buildable locally (F-32). cd web && npm ci && npm run build && npm test. The handoff states the pins React 19, TypeScript 7, Vite 8, MapLibre GL 6, @gravity-ui/uikit; it was NOT verified that these resolve and compile (UNKNOWN). If a pin does not exist or fails to compile, move to the nearest working published versions, update package.json and the lockfile, and record the change in the commit body. Add poe web-build (npm ci + npm run build) and poe web-check (tsc --noEmit, eslint, vitest run, build). Verify: uv run poe web-check exits 0; web/dist/index.html exists.
+T6.2 Generated API types (F-25, F-24). Add openapi-typescript as a dev dependency and npm run gen:api producing web/src/api/generated.ts from docs/openapi.json. Replace hand-written response types in web/src/api.ts with generated ones. Add a CI/local check poe web-types-check that regenerates and fails on diff. buildDemoPlan and buildPlanFromExcel validate ok and engine from the response and surface server error.message.
+T6.3 Engine selector (F-04, F-05). Remove PRODUCT_ENGINE = "swgi" (PlannerPanel.tsx:33). The panel loads /api/health, shows a selector with only engines where available is true (unavailable engines are listed disabled with their reason), defaults to default_engine, and sends the chosen engine. The Excel result label shows the engine returned in the response (plan.engine), never a hardcoded "HGS".
+T6.4 Errors, timeouts, cancel (F-22, F-23). Every API call uses AbortController with a per-endpoint timeout (health 5 s, demo 20 s, graph 30 s, contractors 10 s, build 180 s, Excel import 180 s). The planner shows a Cancel button during build and import. Failures show a toast with the server error.message and request_id (copyable); functions no longer return null/[] silently. analytics: null (HGS district, T2.12) is handled by hiding the analytics panel with a note.
+T6.5 Legacy removal with parity check (D2, F-26). Before deleting frontend/, produce docs/legacy-parity.md: a table of every legacy feature (legacy calls: /api/health, /api/maps, /api/examples, /api/plan, /api/city/adapt; pages index.html, city-map.html) with SPA equivalent or DROPPED (reason). Implement missing must-haves (at minimum: city-map viewing and city adapter flow if used in practice; otherwise mark DROPPED with an ADR). Then delete frontend/, the legacy checks in CI, and the server's fallback. Verify: grep -rn "frontend/" . shows no code references; GET / with no web/dist returns the 503 build-hint page, not a UI.
+T6.6 ESLint (F-35). Add flat-config ESLint with typescript-eslint and eslint-plugin-react-hooks; zero warnings policy (--max-warnings 0) on web/src. Fix findings mechanically.
+T6.7 Browser e2e. tests/e2e/browser_scenarios.cjs runs against poe run with headless Chrome. Make it a mandatory local task poe e2e that FAILS (not skips) if Chrome is not found, and prints how to install it. Update the scenarios for the SPA only.
+WP7 — Quality gates, local first (target: 0.5–1 day)
+T7.1 Coverage (F-40). poe cov with --cov=shiftplan. Set fail_under to the measured baseline minus 1 point on the first run (record the number in the commit body) and ratchet up by 1–2 points in later PRs. Exclude generated code and the template/static files. Target after WP3–WP5: ≥ 80% for engines, services, api.
+T7.2 Pre-commit. .pre-commit-config.yaml: ruff, ruff-format, gitleaks, check-added-large-files (limit 1,500 KB, allow data/maps/* via LFS and the known demo JSON), end-of-file-fixer, trailing-whitespace, check-merge-conflict. poe hooks installs it. Verify: uv run pre-commit run --all-files exits 0.
+T7.3 mypy ratchet. Remove one ignore_errors override per PR from section T1.4 starting with domain.model, domain.router, domain.loading. Track remaining overrides in docs/typing-ratchet.md (list, one line each).
+T7.4 Data hygiene (F-34, MAP-09). Large demo JSON/JS files are either generated by poe demo-regen and gitignored, or tracked with LFS via .gitattributes. Decision rule: if regeneration is deterministic and < 60 s, gitignore and generate; else LFS. Record in an ADR. Never touch graph_city_data.js.
+T7.5 CI mirrors local. Rewrite .github/workflows/ci.yml to call only uv run poe ... tasks (check, hgs-build, hgs-check, test-all, web-check, openapi-check, docs-check, secrets-check, e2e). Python matrix 3.10, 3.12 and the latest stable (ALG-04: ...Z timestamps must parse on 3.10; add the test tests/unit/test_timeutil_z.py). The e2e job is required, not optional (F-42). CI green is a bonus; the DoD is local.
+WP8 — Documentation and release (target: 1 day)
+T8.1 README. Rewrite README.md with: one-paragraph product summary; a 5-command quickstart for Windows PowerShell (uv sync --all-extras, uv run poe hgs-build, uv run poe web-build, uv run poe run, uv run poe check); screenshots or a short GIF of the SPA (optional); architecture diagram (Mermaid) of section 4; engine table (swgi, hgs, lns: when to use, determinism, speed); links to docs/.
+T8.2 Restore and fix doc references (F-33, F-46). Move the KEEP files from T0.1 into docs/: docs/api.md (short; points to /api/docs and docs/openapi.json), docs/contract.md (city graph contract), docs/gps-csv.md, docs/algorithms/hgs.md (from backend/hgs/SPEC.md + the new measurements), docs/algorithms/{swgi,loading,calibration}.md, docs/data.md (description of data/: contractors, examples, maps, LFS notes), docs/runbook.md (run, troubleshoot, rebuild HGS, regenerate demo, common errors). Then update every code/test reference listed in F-33 to the new paths. Verify: uv run poe docs-check exits 0.
+T8.3 Contributor docs. CONTRIBUTING.md (setup, poe tasks, commit style, how to add an engine), CHANGELOG.md (Keep a Changelog; start with 0.2.0), PR template.
+T8.4 Release checklist (WEB-12). Bump to 0.2.0 consistently (T1.6 test enforces it); tag v0.2.0; docs/release-checklist.md listing the exact commands from the DoD table.
+T8.5 Backlog cleanup (F-44). Add a status column to docs/product/issues.csv. Mark items fixed by this spec as done with the commit or PR reference; keep the rest open.
+Additional tasks (referenced by section 6)
+T3.6 Atomic snapshot writes (MAP-04). Snapshot and store writes (snapshot.py) go to a temp file in the same directory, flush + os.fsync, then os.replace. The snapshot carries meta (zone, engine, seed, graph_version). Test: monkeypatch os.replace to raise; the previous snapshot file stays intact and no partial file remains. The append-only rule stays: the first issued plan is immutable.
+T7.6 Scripts and dead code hygiene (F-37, F-41, WEB-11). Every file in scripts/ is either covered by a smoke test (network mocked) or deleted: scripts/fetch_city_map.py, scripts/fetch_tiles.py. Add vulture to the dev group with a whitelist file and poe deadcode. Add vitest coverage thresholds in web/vitest.config.ts (start at the measured baseline).
+6. Traceability and final checklist
+6.1 Finding → task map
+Finding
+Sev
+Task(s)
+F-01 extra loaders ignored
+S1
+T3.1
+F-02 loaders=0
+S2
+T3.2
+F-03 ways_per_plow ignored for HGS
+S2
+T2.12, T3.3
+F-04 engine hardcoded in UI
+S3
+T6.3
+F-05 wrong engine label
+S3
+T3.3, T6.3
+F-06 empty HGS analytics
+S4
+T2.12, T6.4
+F-07 hardcoded HGS vehicle params
+S3
+T2.12
+F-08 filename path escape
+S2
+T5.2
+F-09 temp dirs never deleted
+S3
+T5.2
+F-10 no auth / rate limit
+S3
+T4.2, T5.2
+F-11 500 leaks exception text
+S4
+T4.2, T5.2
+F-12 content-type only with Origin
+S4
+T5.2
+F-13 CORS trusts any localhost port
+S4
+T5.2
+F-14 XLSX zip bomb
+S3
+T5.2
+F-15 options.hgs arbitrary executable
+S3
+T2.8, T5.2
+F-16 secrets unverifiable
+—
+T5.3
+F-17 global PLAN_LOCK
+S3
+T5.5
+F-18 linear nearest-node scans
+S3
+T5.4
+F-19 52 MB graph parse, single cache
+S3
+T4.2, T5.4
+F-20 demo payload size
+S4
+T5.6
+F-21 tile cache cap
+S4
+T5.7
+F-22 Excel import without timeout
+S3
+T6.4
+F-23 silent API failures
+S4
+T6.4
+F-24 Excel client no ok/engine check
+S4
+T6.2
+F-25 metrics typing drift
+S4
+T3.4, T6.2
+F-26 silent legacy UI
+S3
+T4.2 (static), T6.5
+F-27 two servers on 8080
+S3
+D5, T4.3
+F-28 analytics HTML monolith
+S4
+T4.5
+F-29 demo plan/GPS drift
+S4
+T3.5
+F-30 openpyxl only in extras
+S2
+T0.3, T1.5
+F-31 foreign .venv
+S3
+T0.2
+F-32 no node_modules/dist
+S3
+T6.1
+F-33 dangling doc references
+S2
+T0.4, T8.2
+F-34 large artifacts outside LFS
+S4
+T7.4
+F-35 no ESLint
+S4
+T6.6
+F-36 no ruff/mypy/scripts
+S4
+T1.3, T1.4, T4.6
+F-37 untested dev scripts
+S4
+T7.6
+F-38 pytest cannot collect
+S2
+T1.5
+F-39 HGS only in CI
+S3
+WP2 (all)
+F-40 no coverage/lint gate
+S3
+T7.1, T7.5
+F-41 SPA test gate
+S4
+T7.6
+F-42 optional browser e2e
+S4
+T6.7, T7.5
+F-43 no version-sync test
+S4
+T1.6
+F-44 backlog without status
+S4
+T8.5
+F-45 docs only in Obsidian
+—
+D10, T8.2
+F-46 data/ undocumented
+S4
+T8.2
+Backlog items covered: MAP-03 (T1.2, T4.7), MAP-04 (T3.6), ALG-03 (T1.5), ALG-04 (T7.5), ALG-08 (T2.5), ALG-09 (T2.6, T2.8), ALG-10 (T0.3), ALG-11 (D5), WEB-07 (T5.3), WEB-08 (T4.5, T5.2), WEB-09 (T8.2), WEB-10 (T7.5), WEB-11 (T7.6), WEB-12 (T8.4). Out of scope (stay open): MAP-01/02/05/06/07/08/09/10, ALG-01/02/05/06/07/12, WEB-01–05, WEB-13/14.
+6.2 Final acceptance checklist (the agent fills this in with command output)
+☐ uv sync --all-extras works on a fresh clone
+☐ uv run poe check green
+☐ uv run poe hgs-build and uv run poe hgs-check green; docs/algorithms/bench-results.md committed with gates G1–G7 result (or ADR-0005 recording the fallback to lns)
+☐ uv run pytest -q green with zero skips caused by a missing HGS binary
+☐ uv run poe web-check green
+☐ uv run poe e2e green
+☐ uv run poe openapi-check, docs-check, secrets-check green
+☐ S1/S2 findings F-01, F-02, F-03, F-08, F-30, F-33, F-38 each have a merged fix and a regression test (or an ADR exception)
+☐ git grep -n "http.server\|frontend/\|PRODUCT_ENGINE\|PLAN_LOCK" has no hits in code
+☐ README quickstart executed verbatim by the agent on a clean venv and works
+7. Appendices
+Appendix A — HGS data contract (document, do not guess)
+The exact JSON schema lives in native/hgs/instance.cpp and the Python adapter. In T2.1/T2.4 the agent MUST extract it into docs/algorithms/hgs.md (fields, units, ranges, error cases) by reading the code, and MUST NOT rely on this paragraph for field names. Semantic content the solver input carries: a set of tasks (directed edge traversals with pass index, ready time, optional deadline, priority weight, per-vehicle-class service time); vehicle classes and vehicles (width, start/end depot, availability window, per-class travel and work speeds); per-class distance/time matrices between task endpoints and depots; objective weights; parameters (timeLimit, seed, popMin, popGen, maxIterNoImprove, granularK, nbElite, nbClose, plus new maxIter); optional initial_routes (warm start) and mode: "evaluate" (T2.7, T2.10). Output: routes per vehicle (ordered task ids with start/end times), unassigned tasks, objective breakdown, iteration count, trajectory.
+Appendix B — lns engine (fallback if the HGS gate fails)
+Implement in engines/lns.py behind the same PlanEngine interface; it must pass the same post_validate, bench and objective function as HGS.
+Start solution: SWGI result (deterministic).
+State: per-plow ordered list of tasks (edge, pass, direction). Cached times from Router (precompute shortest-path times between all task endpoints used in the instance into a NumPy matrix; the matrix is built once per solve).
+Ruin operators (pick one per iteration with adaptive weights): random removal of k tasks; geographically related removal (nearest by start node); time-related removal (similar completion times); worst removal (largest marginal contribution to the objective). k is drawn from [0.03n, 0.15n], capped at 40.
+Recreate operators: greedy insertion at the minimum-marginal-cost position across feasible plows (width, window, clearance); regret-2 insertion. Reuse the incremental cost evaluation from SWGI.
+Local search after recreate: relocate, swap, 2-opt* between two plows, flip pass direction; first-improvement, bounded by 200 moves per iteration.
+Acceptance: simulated annealing; start temperature so that a 5% worse solution is accepted with probability 0.5; geometric cooling; restart from best after 2,000 non-improving iterations.
+Budget: time_limit_s and max_iter; deterministic for fixed seed and max_iter.
+Performance: NumPy for matrices; if a profile shows the insertion evaluation dominates, move that function to numba (optional dependency, import-guarded). Do not rewrite the C++ HGS in Python.
+Size cap: document the maximum recommended task count (measure with the bench: the largest B3-like instance that finishes within time_limit_s + 3 s).
+Gate: same G1–G7 as HGS, with G3 relaxed to ≥ 2% improvement over SWGI.
+Appendix C — Suggested PR sequence and effort
+PR
+Content
+Effort
+1
+WP0 (T0.1–T0.5)
+0.5–1 day
+2
+WP1 (T1.1–T1.6)
+1 day
+3
+WP2 (T2.1–T2.12), HGS decision at T2.11
+2–3 days (+2 days if Appendix B is needed)
+4
+WP3 (T3.1–T3.6)
+1–2 days
+5–6
+WP4 (T4.1–T4.8), split at T4.3
+2–3 days
+7
+WP5
+1–2 days
+8
+WP6
+1–2 days
+9
+WP7 + T7.6
+0.5–1 day
+10
+WP8
+1 day
+Total: roughly 11–17 working days for one agent plus a human reviewer between PRs. If time is short, the minimum viable set for a convincing review is: WP0, WP1, WP2 (decision made and measured), T3.1, WP4, T5.2, WP8.
+Appendix D — First report the agent must send before coding
+Output of git status --short, uv --version, node --version, cmake --version, where cl / where g++.
+The four owner questions from section 3 with the defaults that will apply.
+Any fact in this spec that contradicts the repo (with file:line), so the spec can be corrected before work starts.

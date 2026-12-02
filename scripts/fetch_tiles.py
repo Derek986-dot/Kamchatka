@@ -6,6 +6,7 @@
 tile-сервер или провайдер: соблюдайте
 https://operations.osmfoundation.org/policies/tiles/ (атрибуция, без bulk).
 """
+
 import argparse
 import math
 import os
@@ -36,13 +37,15 @@ def tile_range(bbox, z):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bbox", default=DEFAULT_BBOX,
-                        help="minlon,minlat,maxlon,maxlat")
+    parser.add_argument("--bbox", default=DEFAULT_BBOX, help="minlon,minlat,maxlon,maxlat")
     parser.add_argument("--zoom-min", type=int, default=11)
     parser.add_argument("--zoom-max", type=int, default=15)
-    parser.add_argument("--dest", default=os.path.join(
-        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-        "data", "tiles"))
+    parser.add_argument(
+        "--dest",
+        default=os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "tiles"
+        ),
+    )
     parser.add_argument("--url", default=DEFAULT_URL)
     parser.add_argument("--delay", type=float, default=0.1)
     parser.add_argument("--max-tiles", type=int, default=5000)

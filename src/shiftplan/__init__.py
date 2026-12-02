@@ -1,0 +1,21 @@
+"""Расчёт смены снегоуборочной техники (синтетический детерминированный демо-вход).
+
+Конвейер:
+  1. router   -- время перемещения по классам (Dijkstra, светофоры, габариты)
+  2. plows    -- маршруты плугов (SWGI, детерминированная эвристика)
+  3. loading  -- валы после проходов, погрузка погрузчиком, карусель самосвалов
+  4. plan     -- сводный JSON плана: таймлайны, события дорог, метрики
+"""
+
+__version__ = "0.1.0"
+
+try:
+    from importlib.metadata import PackageNotFoundError
+    from importlib.metadata import version as _version
+
+    __version__ = _version("snegoplan")
+except PackageNotFoundError:  # running directly from a source checkout
+    pass
+
+from .domain.model import Problem  # noqa: F401
+from .plan import build_plan  # noqa: F401

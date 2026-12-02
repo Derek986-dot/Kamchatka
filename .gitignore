@@ -47,7 +47,6 @@ __pycache__/
 .venv/
 venv/
 env/
-.python-version
 *.egg-info/
 *.egg
 dist/
@@ -57,6 +56,12 @@ pip-wheel-metadata/
 .coverage.*
 htmlcov/
 coverage.xml
+
+# --- Snegoplan remediation ---------------------------------------
+.worktrees/
+native/hgs/build/
+_hgs_probe/
+data/tiles/
 
 # --- Node / frontend ---------------------------------------------
 node_modules/

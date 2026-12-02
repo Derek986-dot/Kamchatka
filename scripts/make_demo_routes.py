@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Build a realistic-looking city demo: plows, loaders, trucks and one dump.
 
 The solver-backed smoke plan covers only a city block. This generator stitches
@@ -12,13 +12,13 @@ Usage:
     python scripts/make_demo_routes.py
     python scripts/make_demo_routes.py --plows 6 --loaders 3 --trucks 5
 """
+
 import argparse
 import heapq
 import json
 import math
 import os
 import re
-import sys
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_GRAPH = os.path.join(PROJECT_ROOT, "data", "maps", "graph_city_data.js")
@@ -42,7 +42,7 @@ def load_graph(path):
     with open(path, encoding="utf-8") as f:
         text = f.read().lstrip()
     if text.startswith("window.GRAPH_DATA="):
-        text = text[len("window.GRAPH_DATA="):].rstrip()
+        text = text[len("window.GRAPH_DATA=") :].rstrip()
         if text.endswith(";"):
             text = text[:-1]
     return json.loads(text)
@@ -118,9 +118,12 @@ class Router:
         coordinates = [self.coords[start]]
         for edge in edges:
             coordinates.extend(edge["geometry"][1:])
-        return (distances[end], coordinates,
-                [edge["id"] for edge in edges],
-                [edge for edge in edges])
+        return (
+            distances[end],
+            coordinates,
+            [edge["id"] for edge in edges],
+            [edge for edge in edges],
+        )
 
     def shortest(self, start, end):
         """Return (length_m, coordinates, edge_ids, edges) or None."""
@@ -149,12 +152,15 @@ def group_ways(graph):
         way_id = str(edge.get("way_id") or edge.get("id"))
         ways.setdefault(way_id, {"name": edge.get("name"), "segments": {}})
         pair = tuple(sorted((str(edge.get("u")), str(edge.get("v")))))
-        ways[way_id]["segments"].setdefault(pair, {
-            "u": str(edge.get("u")),
-            "v": str(edge.get("v")),
-            "geometry": geometry,
-            "length": float(edge.get("length_m") or 0.0),
-        })
+        ways[way_id]["segments"].setdefault(
+            pair,
+            {
+                "u": str(edge.get("u")),
+                "v": str(edge.get("v")),
+                "geometry": geometry,
+                "length": float(edge.get("length_m") or 0.0),
+            },
+        )
     return ways
 
 
@@ -206,14 +212,16 @@ def candidate_ways(graph, min_length=700.0):
         if key in seen_names:
             continue
         seen_names.add(key)
-        result.append({
-            "way_id": way_id,
-            "name": data["name"],
-            "length": length,
-            "coords": coordinates,
-            "start": start,
-            "end": end,
-        })
+        result.append(
+            {
+                "way_id": way_id,
+                "name": data["name"],
+                "length": length,
+                "coords": coordinates,
+                "start": start,
+                "end": end,
+            }
+        )
     result.sort(key=lambda item: item["length"], reverse=True)
     return [way for way in result if way["length"] >= min_length]
 
@@ -292,10 +300,15 @@ def travel(router, timeline, start, end, speed):
     if not path:
         return
     length, coordinates, edges, _ = path
-    segment(timeline, "travel", length / speed, coordinates,
-            from_node=int(start) if start.isdigit() else start,
-            to_node=int(end) if end.isdigit() else end,
-            edge_ids=edges)
+    segment(
+        timeline,
+        "travel",
+        length / speed,
+        coordinates,
+        from_node=int(start) if start.isdigit() else start,
+        to_node=int(end) if end.isdigit() else end,
+        edge_ids=edges,
+    )
 
 
 def travel_time(router, start, end, speed):
@@ -355,8 +368,9 @@ def point_along(coordinates, fraction):
         return [0.0, 0.0]
     if len(coordinates) == 1:
         return coordinates[0]
-    lengths = [meters_between(coordinates[i - 1], coordinates[i])
-               for i in range(1, len(coordinates))]
+    lengths = [
+        meters_between(coordinates[i - 1], coordinates[i]) for i in range(1, len(coordinates))
+    ]
     total = sum(lengths)
     if total <= 0:
         return coordinates[0]
@@ -387,8 +401,10 @@ def make_wrong_street(router, vehicle):
             continue
         ratio = alternate[0] / max(1.0, planned[0])
         if 1.05 <= ratio <= 3.5:
-            street = next((edge.get("name") for edge in alternate[3] if edge.get("name")),
-                          None) or "посторонняя улица"
+            street = (
+                next((edge.get("name") for edge in alternate[3] if edge.get("name")), None)
+                or "посторонняя улица"
+            )
             return {
                 "segment_index": index,
                 "coords": alternate[1],
@@ -430,12 +446,14 @@ def sample_gps(vehicle, wrong=None, interval=10.0):
                 position = coordinates
             else:
                 position = point_along(coordinates, share)
-            points.append({
-                "vehicle": vehicle["id"],
-                "t": round(time_s, 1),
-                "lon": round(position[0], 7),
-                "lat": round(position[1], 7),
-            })
+            points.append(
+                {
+                    "vehicle": vehicle["id"],
+                    "t": round(time_s, 1),
+                    "lon": round(position[0], 7),
+                    "lat": round(position[1], 7),
+                }
+            )
             time_s += interval
     return points
 
@@ -445,24 +463,25 @@ def build_analytics(router, vehicles):
     wrong = make_wrong_street(router, target)
     deviations = []
     if wrong:
-        deviations.append({
-            "id": "D-001",
-            "edge_id": wrong["edge_id"],
-            "street": wrong["street"],
-            "vehicle": target["id"],
-            "planned_street": wrong.get("planned_street"),
-            "planned_edge_id": wrong.get("planned_edge_id"),
-            "geometry": wrong["coords"],
-            "reason": "wrong_street",
-            "time_s": wrong["start_s"],
-            "status": "new",
-        })
+        deviations.append(
+            {
+                "id": "D-001",
+                "edge_id": wrong["edge_id"],
+                "street": wrong["street"],
+                "vehicle": target["id"],
+                "planned_street": wrong.get("planned_street"),
+                "planned_edge_id": wrong.get("planned_edge_id"),
+                "geometry": wrong["coords"],
+                "reason": "wrong_street",
+                "time_s": wrong["start_s"],
+                "status": "new",
+            }
+        )
     return {
         "vehicles": [target["id"]],
         "gps": sample_gps(target, wrong),
         "deviations": deviations,
     }
-
 
 
 def within_bbox(way, bbox):
@@ -484,8 +503,7 @@ def snow_profile(snow_cm):
     }
 
 
-def build_plan(graph, plow_count, loader_count, truck_count, ways_per_plow,
-               bbox=None, snow_cm=8.0):
+def build_plan(graph, plow_count, loader_count, truck_count, ways_per_plow, bbox=None, snow_cm=8.0):
     try:
         plow_count = int(plow_count)
         loader_count = int(loader_count)
@@ -562,12 +580,14 @@ def build_plan(graph, plow_count, loader_count, truck_count, ways_per_plow,
                     continue
                 seen_points.add(node)
                 lon, lat = router.coords[node]
-                load_points.append({
-                    "node": int(node) if node.isdigit() else node,
-                    "name": "Погрузка · %s" % way["name"],
-                    "lon": round(lon, 7),
-                    "lat": round(lat, 7),
-                })
+                load_points.append(
+                    {
+                        "node": int(node) if node.isdigit() else node,
+                        "name": "Погрузка · %s" % way["name"],
+                        "lon": round(lon, 7),
+                        "lat": round(lat, 7),
+                    }
+                )
     if not load_points:
         raise SystemExit("не найдены пункты погрузки")
 
@@ -582,13 +602,17 @@ def build_plan(graph, plow_count, loader_count, truck_count, ways_per_plow,
             for pass_index in range(profile["passes"]):
                 if pass_index > 0:
                     travel(router, timeline, way["end"], way["start"], TRAVEL_SPEED_MPS)
-                segment(timeline, "work",
-                        way["length"] * profile["work_factor"] / WORK_SPEED_MPS,
-                        way["coords"],
-                        edge_id="way:" + way["way_id"], street=way["name"],
-                        from_node=int(way["start"]) if way["start"].isdigit() else way["start"],
-                        to_node=int(way["end"]) if way["end"].isdigit() else way["end"],
-                        **{"pass": pass_index})
+                segment(
+                    timeline,
+                    "work",
+                    way["length"] * profile["work_factor"] / WORK_SPEED_MPS,
+                    way["coords"],
+                    edge_id="way:" + way["way_id"],
+                    street=way["name"],
+                    from_node=int(way["start"]) if way["start"].isdigit() else way["start"],
+                    to_node=int(way["end"]) if way["end"].isdigit() else way["end"],
+                    **{"pass": pass_index},
+                )
             current = way["end"]
         travel(router, timeline, current, depot_node, TRAVEL_SPEED_MPS)
         vehicles.append({"id": "П-0%d" % (index + 1), "class": "plow", "timeline": timeline})
@@ -623,8 +647,14 @@ def build_plan(graph, plow_count, loader_count, truck_count, ways_per_plow,
             wait = start - (loader_time + loader_leg)
             if wait > 0.5:
                 segment(timeline, "wait", wait, router.coords[node])
-            segment(timeline, "load", profile["loader_load_s"], router.coords[node],
-                    edge_id="load:%s" % node, street=point["name"])
+            segment(
+                timeline,
+                "load",
+                profile["loader_load_s"],
+                router.coords[node],
+                edge_id="load:%s" % node,
+                street=point["name"],
+            )
             loader_time = timeline[-1]["end_s"]
             loader_pos = node
 
@@ -633,29 +663,55 @@ def build_plan(graph, plow_count, loader_count, truck_count, ways_per_plow,
             wait = start - (truck_time[truck_index] + truck_leg)
             if wait > 0.5:
                 segment(tline, "wait", wait, router.coords[node])
-            segment(tline, "load", profile["load_s"], router.coords[node],
-                    edge_id="load:%s" % node, street=point["name"])
+            segment(
+                tline,
+                "load",
+                profile["load_s"],
+                router.coords[node],
+                edge_id="load:%s" % node,
+                street=point["name"],
+            )
             travel(router, tline, node, dump_node, TRAVEL_SPEED_MPS)
             dump_from = list(router.coords[dump_node])
             offroad = meters_between(dump_from, dump_point)
-            segment(tline, "travel", offroad / TRAVEL_SPEED_MPS,
-                    [dump_from, dump_point], street="Выезд к полигону (Елизово)")
-            segment(tline, "dump", profile["dump_s"], dump_point,
-                    edge_id="dump:%s" % dump_node, street="Снегополигон (Елизово)")
-            segment(tline, "travel", offroad / TRAVEL_SPEED_MPS,
-                    [dump_point, dump_from], street="Возврат с полигона")
+            segment(
+                tline,
+                "travel",
+                offroad / TRAVEL_SPEED_MPS,
+                [dump_from, dump_point],
+                street="Выезд к полигону (Елизово)",
+            )
+            segment(
+                tline,
+                "dump",
+                profile["dump_s"],
+                dump_point,
+                edge_id="dump:%s" % dump_node,
+                street="Снегополигон (Елизово)",
+            )
+            segment(
+                tline,
+                "travel",
+                offroad / TRAVEL_SPEED_MPS,
+                [dump_point, dump_from],
+                street="Возврат с полигона",
+            )
             truck_time[truck_index] = tline[-1]["end_s"]
             truck_pos[truck_index] = dump_node
         travel(router, timeline, loader_pos, depot_node, LOADER_SPEED_MPS)
 
     for loader_index in range(loader_count):
-        vehicles.append({"id": "Погр-%d" % (loader_index + 1), "class": "loader",
-                         "timeline": loader_timelines[loader_index]})
+        vehicles.append(
+            {
+                "id": "Погр-%d" % (loader_index + 1),
+                "class": "loader",
+                "timeline": loader_timelines[loader_index],
+            }
+        )
     for truck_index in range(truck_count):
         timeline = truck_timelines[truck_index]
         travel(router, timeline, truck_pos[truck_index], depot_node, TRAVEL_SPEED_MPS)
-        vehicles.append({"id": "С-%d" % (truck_index + 1), "class": "truck",
-                         "timeline": timeline})
+        vehicles.append({"id": "С-%d" % (truck_index + 1), "class": "truck", "timeline": timeline})
 
     return {
         "meta": {
@@ -665,9 +721,9 @@ def build_plan(graph, plow_count, loader_count, truck_count, ways_per_plow,
             "truck_cycles": profile["truck_cycles"],
             "demo_note": demo_note,
             "comment": "Демо: все машины выезжают с одной базы и возвращаются на неё; "
-                       "плуги идут по магистралям, погрузчики на пунктах, самосвалы "
-                       "увозят весь снег на полигон за городом. Геометрия реальная, "
-                       "расписание упрощённое.",
+            "плуги идут по магистралям, погрузчики на пунктах, самосвалы "
+            "увозят весь снег на полигон за городом. Геометрия реальная, "
+            "расписание упрощённое.",
         },
         "depot": {
             "node": int(depot_node) if depot_node.isdigit() else depot_node,
@@ -691,8 +747,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--graph", default=DEFAULT_GRAPH)
     parser.add_argument("--output", default=DEFAULT_OUTPUT)
-    parser.add_argument("--analytics-output",
-                        default=os.path.join(PROJECT_ROOT, "data", "examples", "demo_gps_city.json"))
+    parser.add_argument(
+        "--analytics-output",
+        default=os.path.join(PROJECT_ROOT, "data", "examples", "demo_gps_city.json"),
+    )
     parser.add_argument("--plows", type=int, default=5)
     parser.add_argument("--loaders", type=int, default=2)
     parser.add_argument("--trucks", type=int, default=4)
@@ -701,8 +759,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     graph = load_graph(args.graph)
-    plan = build_plan(graph, args.plows, args.loaders, args.trucks,
-                      args.ways_per_plow, snow_cm=args.snow_cm)
+    plan = build_plan(
+        graph, args.plows, args.loaders, args.trucks, args.ways_per_plow, snow_cm=args.snow_cm
+    )
     analytics = build_analytics(Router(graph), plan["vehicles"])
 
     os.makedirs(os.path.dirname(args.output), exist_ok=True)
@@ -720,8 +779,10 @@ def main(argv=None):
                 start = item["geometry"]["coordinates"]
                 for a, b in zip(start, start[1:]):
                     length += meters_between(a, b)
-    print("машин: %s, плугами пройдено %.1f км, GPS-точек %d, отклонений %d"
-          % (classes, length / 1000.0, len(analytics["gps"]), len(analytics["deviations"])))
+    print(
+        "машин: %s, плугами пройдено %.1f км, GPS-точек %d, отклонений %d"
+        % (classes, length / 1000.0, len(analytics["gps"]), len(analytics["deviations"]))
+    )
     print("план: %s" % args.output)
     print("GPS:  %s" % args.analytics_output)
     return 0

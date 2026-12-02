@@ -592,12 +592,13 @@ _Обновлено: развёрнутая карточка (что/как/пр
 ### Краткий пример
 ```python
 # проверка после расчёта
-plan = json.load(open('out/plan_city.json', encoding='utf-8'))
-for v in plan['vehicles']:
-    for step in v['timeline']:
-        c = (step.get('geometry') or {}).get('coordinates') or []
+plan = json.load(open("out/plan_city.json", encoding="utf-8"))
+for v in plan["vehicles"]:
+    for step in v["timeline"]:
+        c = (step.get("geometry") or {}).get("coordinates") or []
         if len(c) > 2:
-            print('polyline ok:', v['id'], len(c)); break
+            print("polyline ok:", v["id"], len(c))
+            break
 ```
 
 ### Чеклист
@@ -668,6 +669,7 @@ _Обновлено: развёрнутая карточка (что/как/пр
 ### Краткий пример
 ```python
 from shiftplan.analytics.match import EdgeSpatialIndex
+
 idx = EdgeSpatialIndex(edges, nodes, cell_m=150)
 cand = idx.near(lat, lon, radius_m=40.0)  # вместо перебора edges
 ```

@@ -6,18 +6,18 @@ The downloader uses GitHub's raw endpoint and resolves an LFS pointer through
 the Git LFS batch API when needed. The destination is replaced only after the
 download matches the committed SHA-256 and byte length.
 """
+
 import argparse
 import base64
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-
 
 REPOSITORY = "Derek986-dot/Kamchatka"
 REF = "main"
@@ -31,16 +31,14 @@ def _token():
     if token:
         return token.strip()
     try:
-        result = subprocess.run(["gh", "auth", "token"], check=True,
-                                capture_output=True, text=True)
+        result = subprocess.run(["gh", "auth", "token"], check=True, capture_output=True, text=True)
     except (OSError, subprocess.CalledProcessError):
         return None
     return result.stdout.strip() or None
 
 
 def _headers(token):
-    headers = {"User-Agent": "Kamchatka-city-map-fetcher/1",
-               "Accept": "application/vnd.github.raw"}
+    headers = {"User-Agent": "Kamchatka-city-map-fetcher/1", "Accept": "application/vnd.github.raw"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     return headers
@@ -63,21 +61,30 @@ def _download(url, path, headers=None):
 
 def _download_lfs(path, token):
     if not token:
-        raise RuntimeError("нужна авторизация: задайте GH_TOKEN/GITHUB_TOKEN "
-                           "или выполните gh auth login")
+        raise RuntimeError(
+            "нужна авторизация: задайте GH_TOKEN/GITHUB_TOKEN или выполните gh auth login"
+        )
     batch_url = f"https://github.com/{REPOSITORY}.git/info/lfs/objects/batch"
-    body = json.dumps({
-        "operation": "download", "transfers": ["basic"],
-        "ref": {"name": f"refs/heads/{REF}"},
-        "objects": [{"oid": EXPECTED_SHA256, "size": EXPECTED_SIZE}],
-    }).encode("utf-8")
+    body = json.dumps(
+        {
+            "operation": "download",
+            "transfers": ["basic"],
+            "ref": {"name": f"refs/heads/{REF}"},
+            "objects": [{"oid": EXPECTED_SHA256, "size": EXPECTED_SIZE}],
+        }
+    ).encode("utf-8")
     auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-    request = Request(batch_url, data=body, method="POST", headers={
-        "Authorization": f"Basic {auth}",
-        "Accept": "application/vnd.git-lfs+json",
-        "Content-Type": "application/vnd.git-lfs+json",
-        "User-Agent": "Kamchatka-city-map-fetcher/1",
-    })
+    request = Request(
+        batch_url,
+        data=body,
+        method="POST",
+        headers={
+            "Authorization": f"Basic {auth}",
+            "Accept": "application/vnd.git-lfs+json",
+            "Content-Type": "application/vnd.git-lfs+json",
+            "User-Agent": "Kamchatka-city-map-fetcher/1",
+        },
+    )
     with urlopen(request, timeout=30) as response:
         result = json.load(response)
     objects = result.get("objects") or []
@@ -86,22 +93,20 @@ def _download_lfs(path, token):
     action = (objects[0].get("actions") or {}).get("download")
     if not action or not action.get("href"):
         raise RuntimeError("Git LFS batch не вернул ссылку загрузки")
-    size, digest = _download(action["href"], path,
-                             action.get("header") or {})
+    size, digest = _download(action["href"], path, action.get("header") or {})
     return size, digest
 
 
 def fetch(destination):
     destination = Path(destination).expanduser().resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(prefix=".city-graph-",
-                                     suffix=".download",
-                                     dir=str(destination.parent))
+    fd, temp_name = tempfile.mkstemp(
+        prefix=".city-graph-", suffix=".download", dir=str(destination.parent)
+    )
     os.close(fd)
     temp = Path(temp_name)
     token = _token()
-    raw_url = (f"https://raw.githubusercontent.com/{REPOSITORY}/"
-               f"{REF}/{SOURCE_PATH}")
+    raw_url = f"https://raw.githubusercontent.com/{REPOSITORY}/{REF}/{SOURCE_PATH}"
     try:
         try:
             size, digest = _download(raw_url, temp, _headers(token))
@@ -122,8 +127,12 @@ def fetch(destination):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dest", default=SOURCE_PATH, metavar="PATH",
-                        help=f"куда сохранить граф (по умолчанию {SOURCE_PATH})")
+    parser.add_argument(
+        "--dest",
+        default=SOURCE_PATH,
+        metavar="PATH",
+        help=f"куда сохранить граф (по умолчанию {SOURCE_PATH})",
+    )
     args = parser.parse_args(argv)
     try:
         path = fetch(args.dest)
