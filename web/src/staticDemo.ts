@@ -68,6 +68,8 @@ const PREVIEWS: Record<string, string> = {
 
 export function installStaticDemo(): void {
   if (!STATIC_DEMO) return;
+  // Маркер для e2e: в статическом демо план строится автоматически.
+  Object.assign(window, { __snegoplanStaticDemo: true });
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const { path, method } = requestInfo(input, init);
     try {

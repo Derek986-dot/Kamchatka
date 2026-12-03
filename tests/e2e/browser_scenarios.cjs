@@ -342,6 +342,7 @@ const STATE = `(() => {
       : [],
     engineDisabled: engineField ? Boolean(engineField.disabled) : null,
     engineReadOnly: engineField ? Boolean(engineField.readOnly) : null,
+    staticDemo: Boolean(window.__snegoplanStaticDemo),
     buildPresent: Boolean(buildButton),
     rows: all(".timeline-row").length,
     message: messageEl ? (messageEl.textContent || "").trim() : "",
@@ -613,12 +614,15 @@ async function waitForState(cdp, predicate, timeoutMs, label) {
     // 4. Clean start: no timeline rows until the plan is built.
     const initial = await waitForState(
       cdp,
-      (state) => state.rows === 0 && state.playDisabled === true,
-      10000,
+      (state) =>
+        state.staticDemo
+          ? state.rows > 0 && state.message.includes("Снег")
+          : state.rows === 0 && state.playDisabled === true,
+      15000,
       "initial state",
     );
     check(
-      "starts without a plan",
+      initial.state && initial.state.staticDemo ? "static demo auto-builds plan" : "starts without a plan",
       initial.ok,
       initial.state ? `rows=${initial.state.rows} playDisabled=${initial.state.playDisabled}` : "no state",
     );
