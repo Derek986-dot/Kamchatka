@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
-import make_demo_routes as generator  # noqa: E402
+import make_demo_routes as generator  # noqa: E402  # pyright: ignore[reportMissingImports]
 
 from shiftplan.api.app import create_app  # noqa: E402
 

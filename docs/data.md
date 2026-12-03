@@ -12,6 +12,8 @@ data/
 ├── examples/
 │   ├── input.json             синтетический вход планировщика
 │   ├── demo_input.xlsx        тот же вход в Excel
+│   ├── city_shift_center.json  реальный пример центра Петропавловска
+│   ├── city_shift_center.xlsx  тот же пример в Excel (для импорта в SPA)
 │   ├── city_map_scenario_smoke.json  сценарий city-адаптера
 │   ├── analytics_truck_detour.json   пример причин для политики рёбер
 │   ├── gps_minimal.csv        минимальный GPS
@@ -231,6 +233,20 @@ contributors». Полная таблица владельцев и порядк
 
 Ограничения Excel: `calibration_profile` и `geometry` рёбер не сохраняются
 (известный дефект F-07/F-09).
+
+### `city_shift_center.xlsx` — реальный пример для импорта
+
+Пример смены на **реальном** городском графе: прямоугольник центра
+Петропавловска-Камчатского (`bbox = [158.640, 53.010, 158.665, 53.030]`),
+907 узлов / 1781 ребро, 36 именованных priority-1 улиц в `required`.
+Координаты — OSM, а не условные, поэтому после импорта в SPA план рисуется на
+настоящей карте. Формат листов тот же, что у `demo_input.xlsx`.
+
+Пересобрать (нужен `data/maps/graph_city_data.js`):
+
+```bash
+PYTHONPATH=src .venv/Scripts/python.exe scripts/make_city_example.py
+```
 
 ### `city_map_scenario_smoke.json` — сценарий city
 

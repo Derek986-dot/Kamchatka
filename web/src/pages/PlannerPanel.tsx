@@ -46,6 +46,9 @@ interface Props {
 
 const DEFAULT_DISTRICT: LonLatBbox = [158.453, 52.889, 158.833, 53.177];
 const BBOX_HINTS = ["Запад (min lon)", "Юг (min lat)", "Восток (max lon)", "Север (max lat)"];
+// Пресеты района: центр (пример на карте) и весь город (крупный район).
+const CITY_CENTER_BBOX: string[] = ["158.640", "53.010", "158.665", "53.030"];
+const CITY_FULL_BBOX: string[] = ["158.453", "52.8895", "158.8332", "53.1771"];
 
 export function PlannerPanel({
   contractors,
@@ -311,13 +314,16 @@ export function PlannerPanel({
         <Button
           view="outlined"
           size="s"
-          onClick={() => window.open("/api/examples/demo_input.xlsx", "_blank")}
-          title="Скачать шаблон Excel"
+          onClick={() => window.open("/api/examples/city_shift_center.xlsx", "_blank")}
+          title="Скачать пример смены на реальной карте (Excel)"
         >
-          Шаблон
+          Пример (карта)
         </Button>
       </div>
-      <p className="hint">Шаблон: листы смены, техники и рёбер. Подойдут файлы из data/examples/test_shift_*.xlsx.</p>
+      <p className="hint">
+        Пример: реальный центр Петропавловска-Камчатского с OSM-координатами — скачайте файл и
+        загрузите его через «Импорт Excel».
+      </p>
 
       <div className="field-group">
         <span className="field-title">Район обработки</span>
@@ -337,6 +343,15 @@ export function PlannerPanel({
               />
             </label>
           ))}
+        </div>
+        <div className="bbox-presets">
+          <span>Пресеты:</span>
+          <button type="button" onClick={() => setBbox(CITY_CENTER_BBOX)}>
+            Центр
+          </button>
+          <button type="button" onClick={() => setBbox(CITY_FULL_BBOX)} title="Крупный район: весь город">
+            Весь город
+          </button>
         </div>
         <p className="hint">
           {current

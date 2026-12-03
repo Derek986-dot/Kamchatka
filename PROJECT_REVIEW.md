@@ -91,7 +91,7 @@ Kamchatka/
 │   ├── maps/graph_city_data.js    городской граф (LFS, ~51 МБ), signals_*.js
 │   └── examples/                  input.json, demo_input.xlsx, demo_plan_city.json,
 │                                  demo_gps_city.json, gps_minimal.csv, trackers_minimal.csv,
-│                                  snapshot_minimal.json, city_map_scenario_smoke.json, test_shift_*.xlsx
+│                                  snapshot_minimal.json, city_map_scenario_smoke.json, city_shift_center.xlsx
 │
 ├── tests/
 │   ├── unit/                      31 файл (алгоритмы, аналитика, snapshot, excel, ...)

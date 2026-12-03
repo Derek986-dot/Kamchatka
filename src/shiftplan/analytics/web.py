@@ -26,6 +26,7 @@ import json
 import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from ..domain.policy import DEFAULTS
@@ -1126,8 +1127,8 @@ def _map_payload(store, shift_id):
 
 # --------------------------------------------------------------- HTTP
 class AnalyticsHandler(BaseHTTPRequestHandler):
-    store = None
-    analyses = {}
+    store: Any = None
+    analyses: dict = {}
     lock = threading.RLock()
     input_path = DEFAULT_INPUT
     input_roots = [REPO_ROOT]
@@ -1135,7 +1136,7 @@ class AnalyticsHandler(BaseHTTPRequestHandler):
     MAX_BODY = 1024 * 1024  # 1 MiB: дашборду хватает с запасом
 
     # -- инфраструктура ---------------------------------------------------
-    def log_message(self, fmt, *args):  # тихий локальный пилот
+    def log_message(self, format, *args):  # тихий локальный пилот
         return
 
     def _send(self, status, payload, content_type="application/json; charset=utf-8"):
@@ -1565,7 +1566,7 @@ class AnalyticsHandler(BaseHTTPRequestHandler):
         if path.startswith("/analytics/events/") and path.endswith("/review"):
             event_id = path.split("/")[3]
             try:
-                version = int(payload.get("protocol_version"))
+                version = int(str(payload.get("protocol_version")))
             except (TypeError, ValueError):
                 raise ValueError("нужен protocol_version (целое число)") from None
             status = payload.get("status")

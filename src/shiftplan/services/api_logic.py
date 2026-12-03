@@ -551,7 +551,7 @@ def _build_demo_plan(payload):
         )
 
         try:
-            config = HgsDistrictConfig(
+            config = HgsDistrictConfig(  # pyright: ignore[reportCallIssue]
                 plows=plows,
                 loaders=loaders,
                 trucks=trucks,

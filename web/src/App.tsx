@@ -1,4 +1,11 @@
-﻿import { useEffect, useMemo, useState } from "react";
+﻿import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   ApiError,
   buildDemoPlan,
@@ -107,6 +114,41 @@ export function App() {
   const [closedAt, setClosedAt] = useState<number | null>(null);
   /** Утверждённая политика рёбер, применённая к следующему плану (WP3). */
   const [edgePolicy, setEdgePolicy] = useState<EdgePolicy | null>(null);
+  /** Высота таймлайна: её меняет разделитель между картой и лентами. */
+  const [timelineHeight, setTimelineHeight] = useState(320);
+  const splitDrag = useRef<{ startY: number; startHeight: number } | null>(null);
+
+  const clampTimeline = (height: number) => {
+    const max = Math.min(760, Math.max(240, Math.round(window.innerHeight * 0.72)));
+    return Math.min(max, Math.max(160, Math.round(height)));
+  };
+
+  const onSplitterDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    splitDrag.current = { startY: event.clientY, startHeight: timelineHeight };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const onSplitterMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = splitDrag.current;
+    if (!drag) return;
+    setTimelineHeight(clampTimeline(drag.startHeight - (event.clientY - drag.startY)));
+  };
+
+  const onSplitterUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!splitDrag.current) return;
+    splitDrag.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const onSplitterKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const step = event.key === "ArrowUp" ? 24 : -24;
+    setTimelineHeight((value) => clampTimeline(value + step));
+  };
 
   const vehicle = vehicles.find((item) => item.id === selectedVehicle);
   const segment = vehicle ? segmentAt(vehicle, time) : null;
@@ -790,19 +832,13 @@ export function App() {
               edgePolicy={edgePolicy}
               onResetPolicy={resetEdgePolicy}
             />
-          ) : analyticsUnavailable ? (
-            <div className="panel-content">
-              <div className="panel-head">
-                <span className="panel-kicker">Аналитика</span>
-                <h2>GPS-разбор недоступен</h2>
-                <p className="muted">
-                  Сервер не вернул аналитику для этого плана (analytics: null).
-                  Постройте план на движке с аналитикой или загрузите свой GPS-файл.
-                </p>
-              </div>
-            </div>
           ) : (
             <AnalyticsPanel
+              notice={
+                analyticsUnavailable
+                  ? "Для этого плана движок HGS не строит GPS-разбор, поэтому отклонений нет. Ниже работают примеры причин и импорт своего GPS: загрузите пример, разберите причины и утвердите политику рёбер."
+                  : null
+              }
               deviations={deviations}
               selectedDeviation={selectedDeviation}
               onSelectDeviation={selectDeviation}
@@ -826,7 +862,10 @@ export function App() {
           )}
         </aside>
 
-        <main className="main">
+        <main
+          className="main"
+          style={{ "--timeline": `${timelineHeight}px` } as CSSProperties}
+        >
           <MapView
             mode={tab}
             vehicles={vehicles}
@@ -883,6 +922,22 @@ export function App() {
             savedAt={savedAt}
             stale={stale}
             onRebuild={() => setRebuildToken((value) => value + 1)}
+          />
+
+          <div
+            className="splitter"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Изменить высоту таймлайна"
+            aria-valuenow={timelineHeight}
+            tabIndex={0}
+            title="Потяните, чтобы изменить высоту таймлайна (двойной клик — сброс)"
+            onPointerDown={onSplitterDown}
+            onPointerMove={onSplitterMove}
+            onPointerUp={onSplitterUp}
+            onPointerCancel={onSplitterUp}
+            onDoubleClick={() => setTimelineHeight(320)}
+            onKeyDown={onSplitterKey}
           />
 
           <Timeline

@@ -303,6 +303,13 @@ const STATE = `(() => {
     messageClass: messageEl ? messageEl.className : "",
     playDisabled: $(".playback .play") ? $(".playback .play").disabled : null,
     kpiText: $(".kpi-bar") ? ($(".kpi-bar").textContent || "").trim() : "",
+    splitter: Boolean($(".splitter")),
+    timelineHeight: (() => {
+      const main = $(".main");
+      return main ? getComputedStyle(main).getPropertyValue("--timeline").trim() : "";
+    })(),
+    presets: all(".bbox-presets button").map((button) => (button.textContent || "").trim()),
+    bboxValues: all(".bbox-cell input").map((input) => input.value),
   });
 })()`;
 
@@ -426,6 +433,68 @@ async function waitForState(cdp, predicate, timeoutMs, label) {
       "routes layer",
     );
     check("routes layer ready", layerReady.ok);
+
+    // 1b. The map/timeline splitter is present and resizes the timeline (issue #4).
+    const splitter = await waitForState(
+      cdp,
+      (state) => state.splitter && /px$/.test(state.timelineHeight),
+      10000,
+      "splitter",
+    );
+    check(
+      "resizable splitter present",
+      splitter.ok,
+      splitter.state ? `timeline=${splitter.state.timelineHeight}` : "no state",
+    );
+    const beforeResize = splitter.state ? splitter.state.timelineHeight : "";
+    const dispatched = await cdp.eval(`(() => {
+      const el = document.querySelector(".splitter");
+      if (!el) return false;
+      el.focus();
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+      return true;
+    })()`);
+    await sleep(200);
+    const resizedRaw = await cdp.eval(STATE);
+    const resized = typeof resizedRaw === "string" ? JSON.parse(resizedRaw) : null;
+    check(
+      "splitter resizes timeline (ArrowUp)",
+      Boolean(dispatched && resized && resized.timelineHeight && resized.timelineHeight !== beforeResize),
+      `${beforeResize} -> ${resized ? resized.timelineHeight : "?"}`,
+    );
+
+    // 1c. The big-region preset fills the full-city bbox (issue #5).
+    const presets = await waitForState(
+      cdp,
+      (state) => state.presets.includes("Весь город"),
+      10000,
+      "bbox presets",
+    );
+    check(
+      "big-region preset present",
+      presets.ok,
+      presets.state ? presets.state.presets.join(" | ") : "no state",
+    );
+    const presetClicked = await cdp.eval(`(() => {
+      const button = [...document.querySelectorAll(".bbox-presets button")].find(
+        (item) => (item.textContent || "").trim() === "Весь город",
+      );
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`);
+    const fullCity = "158.453,52.8895,158.8332,53.1771";
+    const presetApplied = await waitForState(
+      cdp,
+      (state) => state.bboxValues.join(",") === fullCity,
+      10000,
+      "full-city bbox",
+    );
+    check(
+      "big-region preset fills bbox",
+      Boolean(presetClicked && presetApplied.ok),
+      presetApplied.state ? presetApplied.state.bboxValues.join(",") : "no state",
+    );
 
     // 2. Contractor selector is populated from /api/contractors.
     const contractors = await waitForState(

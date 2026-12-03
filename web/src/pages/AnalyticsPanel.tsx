@@ -53,6 +53,8 @@ interface Props {
   onApplyPolicy: (policy: EdgePolicy) => void;
   /** Загрузить пример как сохранённые отклонения смены. */
   onLoadExample: (reviews: PolicyReview[]) => void;
+  /** Плашка о том, что плановая аналитика недоступна (HGS), но примеры и GPS-импорт работают. */
+  notice?: string | null;
 }
 
 export function AnalyticsPanel({
@@ -75,6 +77,7 @@ export function AnalyticsPanel({
   edgePolicy,
   onApplyPolicy,
   onLoadExample,
+  notice,
 }: Props) {
   const [gpsFile, setGpsFile] = useState<string | null>(null);
   const [importNote, setImportNote] = useState<string | null>(null);
@@ -184,6 +187,8 @@ export function AnalyticsPanel({
         <h2>Факт и отклонения</h2>
         <p className="muted">GPS, сопоставление с планом и причины отклонений.</p>
       </div>
+
+      {notice && <div className="panel-message info">{notice}</div>}
 
       <div className="plan-ref">
         <span className="field-title">Смена / план</span>

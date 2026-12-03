@@ -62,6 +62,7 @@ coverage.xml
 native/hgs/build/
 _hgs_probe/
 data/tiles/
+.run/
 
 # --- Node / frontend ---------------------------------------------
 node_modules/

@@ -27,6 +27,8 @@ def export(inp_path, xlsx_path):
 
     wb = Workbook()
     ws = wb.active
+    if ws is None:
+        raise RuntimeError("в книге нет активного листа")
     ws.title = "meta"
     ws.append(["key", "value"])
     meta = data["meta"]
@@ -132,7 +134,7 @@ def _rows(ws):
     return out
 
 
-def _num(v, default=0):
+def _num(v, default=0.0):
     return default if v is None else v
 
 

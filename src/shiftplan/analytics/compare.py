@@ -12,6 +12,13 @@ def _dt(v):
         return None
 
 
+def _abs_seconds(a, b):
+    """Absolute seconds between two timestamps; ``inf`` if either is unparseable."""
+    if a is None or b is None:
+        return float("inf")
+    return abs((a - b).total_seconds())
+
+
 def _active_version(store, at=None):
     versions = store.get("versions", [])
     if not at:
@@ -59,9 +66,10 @@ def _nearest_planned_step(active_steps, passage, window_s=1800):
     ]
     if not candidates:
         return None
-    candidates.sort(key=lambda s: abs((entry - _dt(s["start_utc"])).total_seconds()))
+    candidates.sort(key=lambda s: _abs_seconds(entry, _dt(s["start_utc"])))
     nearest = candidates[0]
-    if abs((entry - _dt(nearest["start_utc"])).total_seconds()) <= window_s:
+    start = _dt(nearest["start_utc"])
+    if start is not None and abs((entry - start).total_seconds()) <= window_s:
         return nearest
     return None
 
@@ -132,10 +140,13 @@ def compare_plan(matched, snapshot_store, *, profile=None):
         if candidates and eligible:
             # nearest planned time, while respecting direction and active version.
             pe = _dt(p["entry_utc"])
-            candidates.sort(key=lambda s: abs((pe - _dt(s["start_utc"])).total_seconds()))
+            if pe is None:
+                continue
+            candidates.sort(key=lambda s: _abs_seconds(pe, _dt(s["start_utc"])))
             s = candidates[0]
             used.add((active_id, s["step_id"]))
-            delay = (_dt(p["entry_utc"]) - _dt(s["start_utc"])).total_seconds()
+            start = _dt(s["start_utc"])
+            delay = (pe - (start or pe)).total_seconds()
             if delay >= float(profile.get("late_s", 180)):
                 events.append(_event("late", p, s, consequence={"delay_s": delay}))
         elif eligible:

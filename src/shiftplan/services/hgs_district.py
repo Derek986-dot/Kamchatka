@@ -132,9 +132,9 @@ class HgsDistrictConfig(BaseModel):
     priority_weights: dict[str, float] = Field(
         default_factory=lambda: dict(DEFAULT_PRIORITY_WEIGHTS)
     )
-    plow_spec: PlowSpec = Field(default_factory=PlowSpec)
-    loader_spec: LoaderSpec = Field(default_factory=LoaderSpec)
-    truck_spec: TruckSpec = Field(default_factory=TruckSpec)
+    plow_spec: PlowSpec = Field(default_factory=lambda: PlowSpec())  # pyright: ignore[reportCallIssue]
+    loader_spec: LoaderSpec = Field(default_factory=lambda: LoaderSpec())  # pyright: ignore[reportCallIssue]
+    truck_spec: TruckSpec = Field(default_factory=lambda: TruckSpec())  # pyright: ignore[reportCallIssue]
     # Активная (approved) политика рёбер; кандидат сюда не попадает.
     edge_policy: dict | None = None
 
@@ -179,7 +179,7 @@ class HgsDistrictConfig(BaseModel):
             trucks = int(contractor["trucks"])
         except (KeyError, TypeError, ValueError) as error:
             raise ValueError("contractor должен содержать целые plows/loaders/trucks") from error
-        return cls(
+        return cls(  # pyright: ignore[reportCallIssue]
             plows=plows,
             loaders=loaders,
             trucks=trucks,
@@ -230,6 +230,48 @@ def _nearest_node(nodes: list[dict], lon: float, lat: float) -> dict | None:
     return best
 
 
+def _district_anchor(graph: dict, district: tuple[float, float, float, float]) -> dict | None:
+    """Узел-база в центре плотности именованных priority-1 улиц района.
+
+    Середина bbox подрядчика может попасть в разреженный разрыв между
+    районами (например, между Петропавловском и Елизово), где нет именованных
+    улиц. Тогда HGS нечего планировать, и план выходит с пустыми таймлайнами.
+    Берём центроид середин именованных priority-1 рёбер внутри bbox и
+    ближайший к нему узел-конец такого ребра -- это гарантированно связная
+    застроенная зона.
+    """
+    west, south, east, north = district
+    nodes_by_id = {str(node["id"]): node for node in graph["nodes"]}
+    midpoints: list[tuple[float, float]] = []
+    endpoint_ids: set[str] = set()
+    for edge in graph["edges"]:
+        if not edge.get("name") or int(edge.get("priority") or 3) != 1:
+            continue
+        inside = [
+            (float(lon), float(lat))
+            for lon, lat in (edge.get("geometry") or [])
+            if west <= lon <= east and south <= lat <= north
+        ]
+        if not inside:
+            continue
+        midpoints.append(
+            (
+                sum(point[0] for point in inside) / len(inside),
+                sum(point[1] for point in inside) / len(inside),
+            )
+        )
+        endpoint_ids.add(str(edge["u"]))
+        endpoint_ids.add(str(edge["v"]))
+    if not midpoints:
+        return _nearest_node(graph["nodes"], (west + east) / 2.0, (south + north) / 2.0)
+    center_lon = sum(point[0] for point in midpoints) / len(midpoints)
+    center_lat = sum(point[1] for point in midpoints) / len(midpoints)
+    candidates = [nodes_by_id[node_id] for node_id in endpoint_ids if node_id in nodes_by_id]
+    if not candidates:
+        return _nearest_node(graph["nodes"], center_lon, center_lat)
+    return _nearest_node(candidates, center_lon, center_lat)
+
+
 def _core_subgraph(graph: dict, depot_node: dict, config: HgsDistrictConfig):
     """Реальный граф, обрезанный до ядра вокруг базы по шагам радиуса."""
     sub = None
@@ -261,6 +303,8 @@ def _core_subgraph(graph: dict, depot_node: dict, config: HgsDistrictConfig):
             f"нужно {config.min_core_edges} рёбер в радиусе "
             f"{config.core_radius_steps_km[-1]:g} км"
         )
+    if radius_km is None:
+        raise ValueError("не удалось определить радиус ядра")
     return sub, radius_km
 
 
@@ -349,21 +393,51 @@ def build_district_plan(graph: dict, config: HgsDistrictConfig) -> tuple[dict, d
     if config.district is None:
         raise ValueError("district bbox не задан: нельзя выбрать базу района")
     west, south, east, north = config.district
-    center_lon = (west + east) / 2.0
-    center_lat = (south + north) / 2.0
-    depot_node = _nearest_node(graph["nodes"], center_lon, center_lat)
-    if depot_node is None:
+    anchor_node = _district_anchor(graph, (west, south, east, north))
+    if anchor_node is None:
         raise ValueError("не нашёл узел базы в графе")
+    anchor_lon = float(anchor_node["lon"])
+    anchor_lat = float(anchor_node["lat"])
 
-    sub, radius_km = _core_subgraph(graph, depot_node, config)
-    sub = _compact_core(sub, str(depot_node["id"]), config.max_core_nodes)
-    depot_node = _nearest_node(sub["nodes"], center_lon, center_lat) or depot_node
+    sub, radius_km = _core_subgraph(graph, anchor_node, config)
+    base_depot = _nearest_node(sub["nodes"], anchor_lon, anchor_lat) or anchor_node
+    depot_id = str(base_depot["id"])
+
+    # Компактное ядро может попасть в квартал без именованных улиц: тогда HGS
+    # нечего планировать. Растим ядро BFS вокруг базы, пока не наберём
+    # достаточно именованных priority-1 рёбер; если не вышло -- берём лучшее
+    # из перебранных, а в крайнем случае -- полное ядро радиуса.
+    min_required = max(config.plows, 20)
+    chosen_sub: dict | None = None
+    chosen_depot: dict | None = None
+    best_sub: dict | None = None
+    best_depot: dict | None = None
+    best_required = -1
+    for factor in (1, 2, 4):
+        core = _compact_core(sub, depot_id, config.max_core_nodes * factor)
+        core_depot = _nearest_node(core["nodes"], anchor_lon, anchor_lat) or base_depot
+        required_count = len(_required_edges(core, config))
+        if required_count > best_required:
+            best_required = required_count
+            best_sub, best_depot = core, core_depot
+        if required_count >= min_required:
+            chosen_sub, chosen_depot = core, core_depot
+            break
+    if chosen_sub is None:
+        chosen_sub, chosen_depot = (
+            (best_sub, best_depot) if best_sub is not None else (sub, base_depot)
+        )
+    sub = chosen_sub
+    if chosen_depot is None:
+        raise ValueError("не удалось выбрать базу района")
+    depot_node = chosen_depot
+    depot = str(depot_node["id"])
+
     edge_name = {edge["id"]: edge.get("name") for edge in sub["edges"]}
     required = _required_edges(sub, config)
     if not required:
         raise ValueError("в ядре района нет именованных улиц для HGS")
 
-    depot = str(depot_node["id"])
     dump_node = _dump_node(sub, depot)
     dump_id = str(dump_node["id"])
 

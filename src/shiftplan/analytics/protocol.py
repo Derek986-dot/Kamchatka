@@ -303,6 +303,8 @@ class ProtocolStore:
 
     def export_events_csv(self, protocol_id):
         protocol = self.get(protocol_id)
+        if protocol is None:
+            raise KeyError(protocol_id)
         out = io.StringIO()
         fields = (
             "event_id",
@@ -534,6 +536,8 @@ class ProtocolStore:
             if not rows:
                 raise ValueError("нет предыдущего approved-профиля")
             target = self.get_profile(rows[0]["profile_version"])
+        if target is None:
+            raise ValueError("профиль не найден")
         self.db.execute(
             "UPDATE calibration_state SET active_profile_version=? WHERE id=1", (target["version"],)
         )

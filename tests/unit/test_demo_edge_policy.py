@@ -111,11 +111,13 @@ def _work_edges(plan):
 def test_travel_multiplier_reroutes_demo_router():
     graph = _router_graph()
     base = Router(graph).shortest("0", "2")
+    assert base is not None
     assert base[2] == ["0>1", "1>2"]
     assert base[0] == pytest.approx(200.0)
 
     policy = _policy({"0>1": {"travel_multiplier": 4.0}, "1>2": {"travel_multiplier": 4.0}})
     weighted = Router(graph, policy).shortest("0", "2")
+    assert weighted is not None
     assert weighted[2] == ["0>3", "3>2"]
     # Таймлайн считает фактическую длину, а не взвешенную стоимость.
     assert weighted[0] == pytest.approx(300.0)
@@ -124,7 +126,9 @@ def test_travel_multiplier_reroutes_demo_router():
 def test_none_policy_keeps_router_unchanged():
     graph = _router_graph()
     without = Router(graph).shortest("0", "2")
+    assert without is not None
     explicit_none = Router(graph, None).shortest("0", "2")
+    assert explicit_none is not None
     assert without == explicit_none
     assert without[0] == pytest.approx(200.0)
 
@@ -137,7 +141,9 @@ def test_candidate_policy_does_not_reroute():
     )
     # Демо передаёт только approved как active_policy; Router сам проверки не
     # делает, поэтому кандидат здесь намеренно не применяется на уровне сервиса.
-    assert Router(graph).shortest("0", "2")[2] == ["0>1", "1>2"]
+    result = Router(graph).shortest("0", "2")
+    assert result is not None
+    assert result[2] == ["0>1", "1>2"]
     assert policy["status"] == "candidate"
 
 

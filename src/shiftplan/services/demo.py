@@ -473,7 +473,7 @@ def sample_gps(vehicle, wrong=None, interval=10.0):
     return points
 
 
-def build_analytics(router, vehicles):
+def build_analytics(router, vehicles) -> dict:
     target = next((v for v in vehicles if v["class"] == "plow"), vehicles[0])
     wrong = make_wrong_street(router, target)
     deviations = []
@@ -590,6 +590,8 @@ def build_plan(
         center = DEPOT_NODE_CANDIDATE
     nodes_view = {node_id: (lon, lat, node_id) for node_id, (lon, lat) in router.coords.items()}
     depot_node = nearest_node(nodes_view, center[0], center[1])
+    if depot_node is None:
+        raise SystemExit("не найден узел базы")
     dump_node = northern_priority_node(graph)
     if not dump_node:
         raise SystemExit("не найден узел для полигона за городом")
@@ -807,7 +809,7 @@ def main(argv=None):
     plan = build_plan(
         graph, args.plows, args.loaders, args.trucks, args.ways_per_plow, snow_cm=args.snow_cm
     )
-    analytics = build_analytics(Router(graph), plan["vehicles"])
+    analytics: dict = build_analytics(Router(graph), plan["vehicles"])
 
     # T3.5: both artifacts share one graph version and one generation time so
     # the SPA cannot show a plan and GPS traces from different runs.
