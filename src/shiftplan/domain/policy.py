@@ -126,60 +126,145 @@ def fingerprint(policy):
     ).hexdigest()
 
 
+def _new_aggregate():
+    return {
+        "missing": 0,
+        "extra": 0,
+        "deviation": 0,
+        "missing_shifts": set(),
+        "extra_shifts": set(),
+        "deviation_shifts": set(),
+        # Только отклонения с плановым ребром меняют вес (роль planned).
+        "deviation_weight_shifts": set(),
+        # Смены, давшие details: для них вес travel идёт только от причин.
+        "detail_shifts": set(),
+        "reasons": {},
+        "actual_edges": set(),
+        "planned_edges": set(),
+    }
+
+
 def build_edge_policy(
     signals, *, min_support=2, based_on=None, priority_step=0.15, travel_step=0.25
 ):
     """Кандидат политики из подтверждённых сигналов по рёбрам.
 
-    ``signals`` — список по сменам::
+    ``signals`` — список по сменам. Поддерживаются два формата:
+
+    * старые агрегаты (совместимость)::
 
         {"shift_id": "...",
          "missing": {"A1": 2}, "extra": {"A1": 1}, "deviation": {"B2": 1}}
 
+    * подробности с канонической причиной и ролью ребра::
+
+        {"shift_id": "...", "details": [
+            {"kind": "deviation", "role": "planned", "edge_id": "E3",
+             "actual_edge_id": "E4", "reason": "wrong_street", ...}]}
+
+    Если у сигнала есть ``details``, они авторитетны и используются вместо
+    старых агрегатов. Для них ``travel`` меняют только ``REASON_EFFECTS`` из
+    ``analytics.reason_weights``, а базовая priority-логика
+    (``missing`` повышает, ``extra`` понижает) сохраняется.
+
     ``min_support`` — минимум разных смен с сигналом данного типа.
-    Множители ограничены [0.5, 2] и не меняются без доказательств.
+    Множители ограничены ``travel`` [1.0, 2.0] и ``priority`` [0.5, 2.0].
     """
     if min_support < 1:
         raise PolicyError("min_support должен быть >= 1")
+    # Локальный импорт: analytics/__init__ тянет domain, поэтому импорт на
+    # уровне модуля создал бы цикл. Во время вызова пакет уже загружен.
+    from ..analytics.reason_weights import apply_reason_effects
+
     agg = {}
+
+    def item_for(edge_id):
+        return agg.setdefault(str(edge_id), _new_aggregate())
+
+    def note(edge_id, kind, shift, *, role, reason, actual_edge_id, weight):
+        item = item_for(edge_id)
+        item["detail_shifts"].add(shift)
+        item[kind] += 1
+        item[f"{kind}_shifts"].add(shift)
+        if kind == "deviation" and weight:
+            item["deviation_weight_shifts"].add(shift)
+        if role == "planned":
+            item["planned_edges"].add(str(edge_id))
+        actual = actual_edge_id if actual_edge_id is not None else None
+        if actual is None and kind == "extra":
+            actual = edge_id
+        if actual is not None:
+            item["actual_edges"].add(str(actual))
+        # Причина идёт в evidence и влияет на вес только у применимых записей.
+        if weight and reason:
+            item["reasons"][reason] = item["reasons"].get(reason, 0) + 1
+
     for signal in signals or []:
         shift = signal.get("shift_id")
         if not shift:
             continue
+        details = signal.get("details") or []
+        if details:
+            for detail in details:
+                kind = detail.get("kind")
+                edge_id = detail.get("edge_id")
+                if kind not in ("missing", "extra", "deviation") or not edge_id:
+                    continue
+                role = detail.get("role") or ("actual" if kind == "extra" else "planned")
+                weight = not (kind == "deviation" and role != "planned")
+                note(
+                    edge_id,
+                    kind,
+                    shift,
+                    role=role,
+                    reason=detail.get("reason"),
+                    actual_edge_id=detail.get("actual_edge_id"),
+                    weight=weight,
+                )
+            continue
         for kind in ("missing", "extra", "deviation"):
             for edge_id, count in (signal.get(kind) or {}).items():
-                item = agg.setdefault(
-                    str(edge_id),
-                    {
-                        "missing": 0,
-                        "extra": 0,
-                        "deviation": 0,
-                        "missing_shifts": set(),
-                        "extra_shifts": set(),
-                        "deviation_shifts": set(),
-                    },
-                )
+                item = item_for(edge_id)
                 item[kind] += int(count)
                 item[f"{kind}_shifts"].add(shift)
+                if kind == "deviation":
+                    item["deviation_weight_shifts"].add(shift)
+
     edges = {}
     for edge_id, item in sorted(agg.items()):
         missing = len(item["missing_shifts"])
         extra = len(item["extra_shifts"])
         deviation = len(item["deviation_shifts"])
-        priority = 1.0
+        deviation_weight = len(item["deviation_weight_shifts"])
+        supported = (
+            missing >= min_support or extra >= min_support or deviation_weight >= min_support
+        )
+        if not supported:
+            continue
+        base_priority = 1.0
         if missing >= min_support or extra >= min_support:
-            priority = 1.0 + priority_step * (missing - extra)
-            priority = max(0.5, min(2.0, priority))
-        travel = 1.0
-        if deviation >= min_support:
-            travel = 1.0 + travel_step * deviation
-            travel = max(1.0, min(2.0, travel))
-        if abs(priority - 1.0) < 1e-9 and abs(travel - 1.0) < 1e-9:
+            base_priority = 1.0 + priority_step * (missing - extra)
+            base_priority = max(0.5, min(2.0, base_priority))
+        # Детали авторитетны: travel меняют только причины (§2.3). Для старых
+        # сигналов без details сохраняем прежний шаг от deviation.
+        has_details = bool(item["detail_shifts"])
+        base_travel = 1.0
+        if not has_details and deviation_weight >= min_support:
+            base_travel = 1.0 + travel_step * deviation_weight
+            base_travel = max(1.0, min(2.0, base_travel))
+
+        reasons = {code: count for code, count in item["reasons"].items() if count > 0}
+        travel_effect, priority_effect, skip = apply_reason_effects(reasons)
+        travel = base_travel
+        if travel_effect > 0:
+            travel = max(1.0, min(2.0, 1.0 + travel_effect))
+        priority = max(0.5, min(2.0, base_priority + priority_effect))
+        if abs(priority - 1.0) < 1e-9 and abs(travel - 1.0) < 1e-9 and not skip:
             continue
         edges[edge_id] = {
             "priority_multiplier": round(priority, 3),
             "travel_multiplier": round(travel, 3),
-            "skip_service": False,
+            "skip_service": bool(skip),
             "evidence": {
                 "missing": item["missing"],
                 "extra": item["extra"],
@@ -187,6 +272,9 @@ def build_edge_policy(
                 "missing_shifts": missing,
                 "extra_shifts": extra,
                 "deviation_shifts": deviation,
+                "reasons": dict(sorted(reasons.items())),
+                "actual_edges": sorted(item["actual_edges"]),
+                "planned_edges": sorted(item["planned_edges"]),
             },
         }
     policy = {

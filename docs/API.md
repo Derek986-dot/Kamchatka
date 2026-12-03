@@ -15,7 +15,7 @@ python -m shiftplan.cli serve --host 127.0.0.1 --port 8080 --engine swgi
 ```
 
 `--engine` задаёт движок по умолчанию для `/api/plan`
-(`swgi`, `hgs` или `lns`). Переменная окружения — `SNEGOPLAN_DEFAULT_ENGINE`.
+(`swgi` или `hgs`). Переменная окружения — `SNEGOPLAN_DEFAULT_ENGINE`.
 `swgi` работает без внешних зависимостей; `hgs` требует собранный бинарник
 (см. [`runbook.md`](runbook.md) и [`algorithms/hgs.md`](algorithms/hgs.md)).
 
@@ -74,6 +74,8 @@ python -m shiftplan.cli serve --host 127.0.0.1 --port 8080 --engine swgi
 | POST | `/api/plan` | расчёт плана по `input.json` / Excel |
 | POST | `/api/city/adapt` | city-граф + сценарий → `input.json` |
 | POST | `/api/plans/build` | демо-план района для подрядчика |
+| GET | `/api/analytics/reasons` | канонические коды причин для UI |
+| POST | `/api/analytics/policy/preview` | причины оператора → кандидат edge policy (до/после) |
 
 ### `GET /api/health`
 
@@ -85,8 +87,7 @@ python -m shiftplan.cli serve --host 127.0.0.1 --port 8080 --engine swgi
   "default_engine": "swgi",
   "engines": [
     {"name": "swgi", "available": true},
-    {"name": "hgs", "available": false},
-    {"name": "lns", "available": false}
+    {"name": "hgs", "available": false}
   ],
   "excel": true,
   "ui": true,
@@ -212,10 +213,52 @@ python -m shiftplan.cli serve --host 127.0.0.1 --port 8080 --engine swgi
 | `trucks` | int | `4` (1…200) |
 | `ways_per_plow` | int | `4` (1…20) |
 | `shift_start` | number | — |
+| `edge_policy` | object | — (применяется только при `status=approved`) |
 
 Ответ: `ok`, `engine`, `contractor`, `bbox`, `plan`, `analytics`
-(для HGS — `diagnostics`). Ошибки: `404` — подрядчик/граф не найдены,
-`400` — формат/диапазон, `422` — HGS недоступен или район пуст.
+(для HGS — `diagnostics`), `edge_policy_applied`, `edge_policy_version`. Кандидат
+(`status=candidate`) принимается, но не влияет на план. Ошибки: `404` —
+подрядчик/граф не найдены, `400` — формат/диапазон/невалидная политика,
+`422` — HGS недоступен или район пуст.
+
+### `POST /api/analytics/policy/preview`
+
+Stateless: превращает подтверждённые причины оператора в кандидат edge policy и
+показывает «до/после» весов. Ничего не пишет в SQLite.
+
+| Поле | Тип | По умолчанию |
+|---|---|---|
+| `reviews` | array | `[]` |
+| `min_support` | int ≥ 1 | `1` |
+| `current_policy` | object | — (для колонки «до») |
+
+Элемент `reviews`:
+
+| Поле | Значение |
+|---|---|
+| `edge_id` | ребро события (для `deviation` — синоним планового) |
+| `planned_edge_id` | плановое ребро (для `deviation`) |
+| `actual_edge_id` | фактическое ребро объезда |
+| `event_type` | `missing_pass` / `extra_pass` / `deviation` |
+| `reason` | канонический код или алиас (см. ниже) |
+| `vehicle_id`, `shift_id`, `comment`, `planned_street`, `actual_street` | необязательные |
+
+Канонические причины: `wrong_street`, `traffic`, `equipment_fault`, `snow`,
+`closure`, `loading_queue`, `gps_gap`, `dispatcher_change`, `other`, `unknown`.
+Старые коды читаются через алиасы (`blocked` → `closure`, `equipment` →
+`equipment_fault`, `wrong_road` → `wrong_street`, `weather` → `snow`,
+`missing_pass` → `other`). Неизвестный непустой код → `400`.
+
+Ответ: `ok`, `policy` (кандидат, `status=candidate`), `edges[]`
+(`edge_id`, `planned_edge_id`, `actual_edge_id`, `travel_before/after`,
+`priority_before/after`, `skip_service`, `reasons`, `explanation`),
+`examples[]` (отклонения с плановым/фактическим ребром) и `explanation[]`.
+Веса применяются к плановому ребру; фактическое идёт в `evidence`.
+
+### `GET /api/analytics/reasons`
+
+`{"ok": true, "reasons": [{"code": "wrong_street", "label": "Не та улица / объезд"}, ...]}`
+— канонический порядок для `select` в SPA; `unknown` в UI не предлагается.
 
 ## Статика
 

@@ -124,6 +124,8 @@ cmake-build-*/
 /backend/hgs/tmp/
 /backend/hgs/tests/data/
 /backend/hgs/tests/report.md
+/native/hgs/tests/report.md
+/tests/reports/
 
 # --- Материалы старого PR ----------------------------------------
 /team_05/

@@ -29,6 +29,9 @@ export interface Deviation {
   street: string;
   vehicle?: string;
   planned_street?: string;
+  /** Плановое/фактическое ребро — основа обучения edge policy (WP3). */
+  planned_edge_id?: string;
+  actual_edge_id?: string;
   geometry: LonLat[];
   reason: string;
   time_s: number;
@@ -606,6 +609,7 @@ export function deriveGpsDeviations(
     street: group.segment.street ?? "Участок без названия",
     vehicle: group.vehicle.id,
     planned_street: group.segment.street,
+    planned_edge_id: group.segment.edge_id,
     geometry: group.segment.geometry,
     reason: "missing_pass",
     time_s: group.segment.start_s,

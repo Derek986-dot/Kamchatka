@@ -225,3 +225,77 @@ def test_invalid_policy_multiplier_rejected():
         validate_policy(_policy({"A": {"travel_multiplier": 0.01}}))
     with pytest.raises(PolicyError):
         validate_policy(_policy({"A": {"unknown": 1}}))
+
+
+def _detail(*, kind="deviation", role="planned", edge="E3", actual=None, reason="unknown"):
+    return {
+        "kind": kind,
+        "role": role,
+        "edge_id": edge,
+        "actual_edge_id": actual,
+        "reason": reason,
+        "vehicle_id": "С-01",
+    }
+
+
+def test_deviation_reason_raises_travel_on_planned_edge():
+    """Самосвал объехал перекрытие: вес растёт у планового ребра (§2.10)."""
+    signals = [
+        {
+            "shift_id": "demo/2026-12-02",
+            "details": [
+                _detail(edge="101>102", actual="101>103", reason="wrong_street"),
+            ],
+        }
+    ]
+    policy = build_edge_policy(signals, min_support=1)
+    validate_policy(policy)
+    rule = policy["edges"]["101>102"]
+    assert rule["travel_multiplier"] == pytest.approx(1.25)
+    assert rule["priority_multiplier"] == pytest.approx(1.05)
+    assert rule["skip_service"] is False
+    evidence = rule["evidence"]
+    assert evidence["reasons"] == {"wrong_street": 1}
+    assert evidence["planned_edges"] == ["101>102"]
+    assert evidence["actual_edges"] == ["101>103"]
+    assert evidence["deviation_shifts"] == 1
+
+
+def test_closed_street_reason_skips_service():
+    signals = [{"shift_id": "z/1", "details": [_detail(reason="closure")]}]
+    policy = build_edge_policy(signals, min_support=1)
+    assert policy["edges"]["E3"]["skip_service"] is True
+
+
+def test_actual_role_deviation_is_evidence_only():
+    """Без планового ребра объезд не меняет вес (только evidence)."""
+    signals = [
+        {
+            "shift_id": "z/1",
+            "details": [_detail(role="actual", edge="E9", reason="traffic")],
+        }
+    ]
+    policy = build_edge_policy(signals, min_support=1)
+    assert policy["edges"] == {}
+
+
+def test_non_weight_reason_does_not_produce_edge():
+    signals = [{"shift_id": "z/1", "details": [_detail(reason="equipment_fault")]}]
+    assert build_edge_policy(signals, min_support=1)["edges"] == {}
+
+
+def test_details_match_legacy_aggregates_without_reasons():
+    """details без весовой причины дают тот же результат, что старые агрегаты."""
+    legacy = [
+        {"shift_id": "z/1", "missing": {"A1": 1}},
+        {"shift_id": "z/2", "missing": {"A1": 1}},
+    ]
+    detailed = [
+        {"shift_id": "z/1", "details": [_detail(kind="missing", edge="A1")]},
+        {"shift_id": "z/2", "details": [_detail(kind="missing", edge="A1")]},
+    ]
+    a = build_edge_policy(legacy, min_support=2)
+    b = build_edge_policy(detailed, min_support=2)
+    assert a["edges"].keys() == b["edges"].keys()
+    assert a["edges"]["A1"]["travel_multiplier"] == b["edges"]["A1"]["travel_multiplier"]
+    assert a["edges"]["A1"]["priority_multiplier"] == b["edges"]["A1"]["priority_multiplier"]

@@ -3,7 +3,7 @@
 Документ-обзор: какую задачу решает продукт, для кого он, какие сценарии
 закрыты, как всё устроено и по каким критериям считается готовым. Технические
 детали — в [`ARCHITECTURE.md`](ARCHITECTURE.md) и [`API.md`](API.md), задачи —
-в [`product/`](product/README.md).
+в [`product/`](product/BACKLOG.md).
 
 ## 1. В одном абзаце
 
@@ -39,7 +39,7 @@
 | **Разработчик** | Расширяет движки, API и UI | Контракты, тесты, CI |
 
 Роли — шаблон: один человек может совмещать несколько (см.
-[`product/README.md`](product/README.md#кто-что-делает-роли)).
+[`product/BACKLOG.md`](product/BACKLOG.md#роли)).
 
 ## 4. Сценарии (as-is → to-be)
 
@@ -191,7 +191,7 @@ python -m shiftplan.cli data\examples\input.json out\plan.json --engine swgi
 - **Карта большая.** ~50 МБ граф хранится в Git LFS; без LFS —
   `scripts/fetch_city_map.py`. SPA не тянет весь город: `MapView` рисует
   bbox-срез через `/api/maps/{name}?format=geojson&bbox=…` (F-14).
-- **Известный техдолг.** `docs/PROJECT_ANALYSIS.md` (F-01…F-23); ключевое:
+- **Известный техдолг.** `../PROJECT_REVIEW.md` (F-01…F-46); ключевое:
   отзыв ключа Polza (F-01), `analytics/web.py` (F-13), SVG-карта (F-14),
   геометрия в Excel (F-09).
 
@@ -216,6 +216,6 @@ python -m shiftplan.cli data\examples\input.json out\plan.json --engine swgi
 | Как запустить и что где лежит | [`../README.md`](../README.md) |
 | Компоненты и потоки | [`ARCHITECTURE.md`](ARCHITECTURE.md) |
 | HTTP-ручки и коды ошибок | [`API.md`](API.md) |
-| Форматы данных | [`../data/README.md`](../data/README.md), [`../backend/README.md`](../backend/README.md) |
-| Задачи, этапы, роли, DoR/DoD | [`product/README.md`](product/README.md), [`product/ROADMAP.md`](product/ROADMAP.md) |
-| Дефекты и история аудита | [`PROJECT_ANALYSIS.md`](PROJECT_ANALYSIS.md) |
+| Форматы данных | [`data.md`](data.md) |
+| Задачи, этапы, роли, DoR/DoD | [`product/BACKLOG.md`](product/BACKLOG.md), [`product/ROADMAP.md`](product/ROADMAP.md) |
+| Дефекты и история аудита | [`../PROJECT_REVIEW.md`](../PROJECT_REVIEW.md) |

@@ -145,7 +145,6 @@ def _serve(argv):
         default=None,
         help="движок по умолчанию для /api/plan (swgi работает без HGS)",
     )
-    parser.add_argument("--token", default=None, help="необязательный bearer-токен для записи")
     parser.add_argument(
         "--reload", action="store_true", help="перезагрузка при изменении кода (для разработки)"
     )
@@ -157,7 +156,6 @@ def _serve(argv):
             "host": args.host,
             "port": args.port,
             "default_engine": args.engine,
-            "token": args.token,
         }.items()
         if value is not None
     }

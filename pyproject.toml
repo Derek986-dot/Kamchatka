@@ -21,7 +21,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Reserved for future optional extras (e.g. numba for the LNS engine).
 excel = ["openpyxl>=3.1,<4"]
 
 [dependency-groups]
@@ -42,7 +41,7 @@ where = ["src"]
 include = ["shiftplan*"]
 
 [tool.setuptools.package-data]
-shiftplan = ["analytics/*.md", "api/templates/*", "api/static/*"]
+shiftplan = ["api/templates/*", "api/static/*"]
 
 # ---------------------------------------------------------------------------
 # Poe task runner (Windows-first; same tasks on Linux).
@@ -64,7 +63,12 @@ test = 'pytest -q -m "not requires_hgs"'
 test-all = "pytest -q"
 cov = 'pytest --cov=shiftplan --cov-report=term-missing -m "not requires_hgs"'
 
-check = { sequence = ["lint", "typecheck", "test"] }
+check = { sequence = ["lint", "typecheck", "test", "reason-parity"] }
+
+verify = { sequence = ["lint", "typecheck", "test", "cov", "deadcode", "openapi-check", "docs-check", "secrets-check", "web-check", "web-types-check"] }
+verify-full = { sequence = ["verify", "e2e"] }
+
+reason-parity = "python scripts/check_reason_parity.py"
 
 hgs-build = "python scripts/build_hgs.py"
 hgs-check = "python scripts/hgs_check.py"
@@ -94,6 +98,8 @@ extend-exclude = [
   "web",
   "native/hgs/build",
   ".worktrees",
+  # Task/spec documents are authored externally; don't reformat their code samples.
+  "TZ_*.md",
 ]
 
 [tool.ruff.lint]
@@ -103,7 +109,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# Legacy code pending the lint/typing ratchet (see docs/typing-ratchet.md).
+# Legacy code pending the lint/typing ratchet (see mypy overrides below).
 # The newer core/api modules stay fully linted; remove entries as they are cleaned.
 "tests/**" = [
   "S101", "E402", "E701", "E702", "E741", "B007", "B905", "B904",
@@ -160,7 +166,7 @@ strict = true
 module = "shiftplan.api.routers.*"
 disallow_untyped_calls = false
 
-# Ratchet plan (docs/typing-ratchet.md): remove one override per PR.
+# Ratchet plan: remove one override per PR.
 [[tool.mypy.overrides]]
 module = [
   "shiftplan.domain.*",

@@ -67,7 +67,6 @@ def _engine_statuses(settings: Settings) -> list[EngineStatus]:
     return [
         EngineStatus(name="swgi", available=True),
         _hgs_status(settings),
-        EngineStatus(name="lns", available=_module_available("shiftplan.engines.lns")),
     ]
 
 

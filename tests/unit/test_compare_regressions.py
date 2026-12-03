@@ -132,6 +132,42 @@ def test_gap_keeps_missing_pass_unknown():
     assert not any(e["type"] == "missing_pass" for e in result["events"])
 
 
+def test_deviation_carries_planned_edge_and_step():
+    """Объезд несёт плановое и фактическое ребро для расчёта весов (§2.6)."""
+    result = compare_plan(
+        {
+            "observed_passages": [passage("car-a", "detour", "2026-11-23T01:00:20Z")],
+            "fragments": [{"point_count": 2}],
+            "gaps": [],
+        },
+        store([step("s1", "car-a", "planned-road", "2026-11-23T01:00:00Z")]),
+    )
+    deviations = [e for e in result["events"] if e["type"] == "deviation"]
+    assert len(deviations) == 1
+    consequence = deviations[0]["consequence"]
+    assert consequence["edge_id"] == "detour"
+    assert consequence["planned_edge_id"] == "planned-road"
+    assert consequence["planned_step_id"] == "s1"
+    assert consequence["reason"] == "route_deviation"
+
+
+def test_deviation_without_nearby_step_has_null_planned_edge():
+    result = compare_plan(
+        {
+            "observed_passages": [passage("car-a", "detour", "2026-11-23T03:00:00Z")],
+            "fragments": [{"point_count": 2}],
+            "gaps": [],
+        },
+        store([step("s1", "car-a", "planned-road", "2026-11-23T01:00:00Z")]),
+    )
+    deviations = [e for e in result["events"] if e["type"] == "deviation"]
+    assert len(deviations) == 1
+    consequence = deviations[0]["consequence"]
+    assert consequence["edge_id"] == "detour"
+    assert consequence["planned_edge_id"] is None
+    assert consequence["planned_step_id"] is None
+
+
 def test_calibration_approve_and_rollback_are_immutable():
     first = approve_profile(
         {"version": "p1", "status": "candidate", "groups": {}},

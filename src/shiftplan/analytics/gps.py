@@ -1,6 +1,6 @@
 """Ядро пакетного импорта GPS (аналитика смены).
 
-Формат входа — UTF-8 CSV (описание см. ``GPS_CSV.md`` в этом пакете):
+Формат входа — UTF-8 CSV (описание см. `docs/gps-csv.md`):
 
 - обязательные колонки: ``tracker_id, timestamp, lat, lon``;
 - опциональные: ``source_point_id, accuracy_m, speed_kmh, heading_deg,
@@ -60,7 +60,6 @@ OPTIONAL_HEADERS = (
     "equipment_state",
 )
 FLOAT_FIELDS = ("accuracy_m", "speed_kmh", "heading_deg")
-TEXT_FIELDS = ("source_point_id", "ignition", "equipment_state")
 
 TRACKER_HEADERS = ("tracker_id", "vehicle_id", "valid_from_utc", "valid_to_utc")
 
@@ -416,7 +415,7 @@ def import_gps(
                         load_tracker_directory();
         config        — JSON-объект конфигурации импорта (по умолчанию {});
         source_name   — имя источника (по умолчанию — имя файла);
-        snapshot_store — словарь хранилища снимка (п. 7 CONTRACT.md) для
+        snapshot_store — словарь хранилища снимка (п. 7 docs/contract.md) для
                         сверки shift_id и vehicle_id; опционально;
         imported_at_utc — время импорта (ISO), по умолчанию — текущее.
 

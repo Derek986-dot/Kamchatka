@@ -1,6 +1,17 @@
 ﻿import { useEffect, useState } from "react";
 import { Button } from "@gravity-ui/uikit";
-import type { GpsPoint } from "../api";
+import { previewAnalyticsPolicy, type EdgePolicy, type GpsPoint, type PolicyPreview, type PolicyReview } from "../api";
+import { normalizeReason, REASONS, reasonLabel } from "../reasons";
+import {
+  approvePolicy,
+  changeDirection,
+  deviationsToReviews,
+  formatDelta,
+  policyEdgeCount,
+  previewCanApply,
+  summarizeReasons,
+} from "../policy";
+import { ANALYTICS_EXAMPLES } from "../analyticsExamples";
 import {
   fmtClock,
   fmtDateTime,
@@ -10,16 +21,6 @@ import {
   type CoverageStats,
   type Deviation,
 } from "../demo";
-
-const REASONS = [
-  { value: "missing_pass", label: "Пропущен проход" },
-  { value: "wrong_street", label: "Не та улица / объезд" },
-  { value: "traffic", label: "Пробки / объезд" },
-  { value: "equipment", label: "Поломка техники" },
-  { value: "snow", label: "Снегопад / видимость" },
-  { value: "blocked", label: "Перекрытие / ДТП" },
-  { value: "other", label: "Другое" },
-];
 
 export interface PlanRef {
   contractor: string;
@@ -47,6 +48,11 @@ interface Props {
   onCloseShift: () => void;
   onReopenShift: () => void;
   onExportProtocol: () => void;
+  /** Утверждённая политика рёбер (для применения к следующему плану). */
+  edgePolicy: EdgePolicy | null;
+  onApplyPolicy: (policy: EdgePolicy) => void;
+  /** Загрузить пример как сохранённые отклонения смены. */
+  onLoadExample: (reviews: PolicyReview[]) => void;
 }
 
 export function AnalyticsPanel({
@@ -66,6 +72,9 @@ export function AnalyticsPanel({
   onCloseShift,
   onReopenShift,
   onExportProtocol,
+  edgePolicy,
+  onApplyPolicy,
+  onLoadExample,
 }: Props) {
   const [gpsFile, setGpsFile] = useState<string | null>(null);
   const [importNote, setImportNote] = useState<string | null>(null);
@@ -75,9 +84,12 @@ export function AnalyticsPanel({
   const [comment, setComment] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [vehicleFilter, setVehicleFilter] = useState("all");
+  const [preview, setPreview] = useState<PolicyPreview | null>(null);
+  const [previewState, setPreviewState] = useState<"idle" | "loading" | "error">("idle");
+  const [previewError, setPreviewError] = useState<string | null>(null);
 
   useEffect(() => {
-    setReason(selectedDeviation?.reason ?? "traffic");
+    setReason(normalizeReason(selectedDeviation?.reason ?? "traffic"));
     setComment(selectedDeviation?.comment ?? "");
   }, [selectedDeviation]);
 
@@ -92,6 +104,32 @@ export function AnalyticsPanel({
   const newIds = visibleDeviations.filter((item) => item.status === "new").map((item) => item.id);
   const newCount = deviations.filter((item) => item.status === "new").length;
   const savedDeviations = deviations.filter((item) => item.status === "saved");
+  const reviews = deviationsToReviews(savedDeviations);
+
+  const requestPreview = async (requestReviews: PolicyReview[]) => {
+    setPreviewState("loading");
+    setPreviewError(null);
+    try {
+      const result = await previewAnalyticsPolicy({ reviews: requestReviews, min_support: 1 });
+      setPreview(result);
+      setPreviewState("idle");
+    } catch (error) {
+      setPreviewState("error");
+      setPreviewError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const runPreview = () => void requestPreview(reviews);
+
+  const loadExample = (exampleReviews: PolicyReview[]) => {
+    onLoadExample(exampleReviews);
+    void requestPreview(exampleReviews);
+  };
+
+  const applyPolicy = () => {
+    if (!preview || !previewCanApply(preview)) return;
+    onApplyPolicy(approvePolicy(preview.policy));
+  };
 
   const handleGpsFile = async (file: File | undefined) => {
     if (!file) return;
@@ -304,7 +342,7 @@ export function AnalyticsPanel({
                   </b>
                   <small>
                     {planRef ? fmtShiftClock(planRef.shiftStart, deviation.time_s) : fmtClock(deviation.time_s)} ·{" "}
-                    {REASONS.find((item) => item.value === deviation.reason)?.label ?? "причина не указана"}
+                    {reasonLabel(deviation.reason)}
                   </small>
                 </span>
                 <span className={`deviation-status ${deviation.status}`}>
@@ -337,7 +375,7 @@ export function AnalyticsPanel({
               onChange={(event) => setReason(event.target.value)}
             >
               {REASONS.map((item) => (
-                <option key={item.value} value={item.value}>
+                <option key={item.code} value={item.code}>
                   {item.label}
                 </option>
               ))}
@@ -368,6 +406,119 @@ export function AnalyticsPanel({
         </div>
       )}
 
+      <div className="field-group policy">
+        <span className="field-title">Влияние на веса</span>
+        <p className="hint">
+          Сохранённые причины обучают политику рёбер: меняют стоимость проезда,
+          срочность и разрешённый скип уборки.
+        </p>
+        {edgePolicy && (
+          <p className="hint">
+            Активная политика: {edgePolicy.version} ({policyEdgeCount(edgePolicy)}{" "}
+            {plural(policyEdgeCount(edgePolicy), ["ребро", "ребра", "рёбер"])}).
+          </p>
+        )}
+        <div className="row policy-actions">
+          <Button
+            view="action"
+            size="s"
+            loading={previewState === "loading"}
+            disabled={Boolean(closedAt)}
+            onClick={runPreview}
+          >
+            Рассчитать влияние
+          </Button>
+          <small className="muted">сохранённых отклонений: {savedDeviations.length}</small>
+        </div>
+        {previewState === "error" && <div className="panel-message err">{previewError}</div>}
+        {preview && preview.edges.length === 0 && (
+          <p className="hint">
+            {savedDeviations.length === 0
+              ? "Пока нет подтверждённых отклонений с причинами."
+              : "Причины не меняют веса (поломка/очередь/GPS)."}
+          </p>
+        )}
+        {preview && preview.edges.length > 0 && (
+          <>
+            <div className="policy-table-wrap">
+              <table className="policy-table">
+                <thead>
+                  <tr>
+                    <th>Ребро</th>
+                    <th>Причина</th>
+                    <th>travel</th>
+                    <th>priority</th>
+                    <th>Скип</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {preview.edges.map((row) => (
+                    <tr key={row.edge_id}>
+                      <td>
+                        <code>{row.edge_id}</code>
+                        <small>
+                          {row.planned_edge_id ?? "—"}
+                          {row.actual_edge_id && row.actual_edge_id !== row.planned_edge_id
+                            ? ` → ${row.actual_edge_id}`
+                            : ""}
+                        </small>
+                      </td>
+                      <td>
+                        <small>{summarizeReasons(row.reasons)}</small>
+                      </td>
+                      <td
+                        className={`policy-delta ${changeDirection(row.travel_before, row.travel_after)}`}
+                      >
+                        {formatDelta(row.travel_before, row.travel_after)}
+                      </td>
+                      <td
+                        className={`policy-delta ${changeDirection(row.priority_before, row.priority_after)}`}
+                      >
+                        {formatDelta(row.priority_before, row.priority_after)}
+                      </td>
+                      <td>{row.skip_service ? "да" : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <ul className="policy-explain">
+              {preview.explanation.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+            <Button view="action" size="l" width="max" onClick={applyPolicy}>
+              Утвердить и применить к следующему плану
+            </Button>
+          </>
+        )}
+
+        <span className="field-title">Примеры</span>
+        {ANALYTICS_EXAMPLES.map((example) => (
+          <div className="policy-example" key={example.id}>
+            <b>{example.title}</b>
+            <small>{example.description}</small>
+            <div className="policy-example-meta">
+              {example.reviews.map((review, index) => (
+                <span key={index}>
+                  {review.vehicle_id ? `${review.vehicle_id}: ` : ""}
+                  {review.planned_edge_id ?? review.edge_id} → {review.actual_edge_id ?? "пропуск"}{" "}
+                  · {reasonLabel(review.reason)}
+                </span>
+              ))}
+            </div>
+            <Button
+              view="outlined"
+              size="s"
+              disabled={Boolean(closedAt)}
+              onClick={() => loadExample(example.reviews)}
+            >
+              Загрузить пример
+            </Button>
+          </div>
+        ))}
+      </div>
+
       {closedAt && (
         <div className="protocol">
           <span className="field-title">Протокол разбора смены</span>
@@ -396,7 +547,7 @@ export function AnalyticsPanel({
                 </b>
                 <small>
                   {planRef ? fmtShiftClock(planRef.shiftStart, deviation.time_s) : fmtClock(deviation.time_s)} ·{" "}
-                  {REASONS.find((item) => item.value === deviation.reason)?.label ?? deviation.reason}
+                  {reasonLabel(deviation.reason)}
                   {deviation.comment ? ` · «${deviation.comment}»` : ""}
                 </small>
               </div>

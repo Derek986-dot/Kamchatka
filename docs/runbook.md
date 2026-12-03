@@ -57,9 +57,9 @@ uv sync --all-extras
 | `deadcode` | `vulture` |
 | `hooks` | `pre-commit install` |
 
-`secrets-check` реализован (`scripts/secrets_check.py`). Задача
-`openapi-check` объявлена заранее: скрипт `scripts/openapi_check.py` пока
-отсутствует (см. `BLOCKERS.md`, B-05).
+Все перечисленные скрипты реализованы в `scripts/`. `openapi-check`
+сравнивает живой OpenAPI с `docs/openapi.json`, `docs-check` ищет висячие
+ссылки на файлы, `secrets-check` — секреты.
 
 ## 4. Ежедневный цикл
 
@@ -128,10 +128,22 @@ python -m shiftplan.analytics.cli points IMP-... --db out/analytics.sqlite --sta
 uv run poe e2e
 ```
 
-Сценарий требует запущенных API (`127.0.0.1:8080`) и Vite
-(`127.0.0.1:5173`), а также Chromium/Edge. Путь к браузеру можно задать
-через `BROWSER_BIN`, адрес приложения — `APP_URL`. Подробности —
-`tests/e2e/README.md`.
+Сценарий `tests/e2e/browser_scenarios.cjs` сам поднимает headless Chromium/Edge
+(через DevTools Protocol; Selenium/Playwright не нужны) и, если не задан
+`APP_URL`, запускает `python -m shiftplan.cli serve` на свободном порту, ждёт
+`GET /api/health` 200 (до 60 с) и гасит процесс в `finally`.
+
+- Браузер ищется в стандартных путях MS Edge / Google Chrome; если не найден —
+  скрипт печатает инструкцию и выходит с кодом 1 (это не skip).
+- Нужен собранный SPA: `web/dist/index.html` (backend раздаёт именно его).
+- `BROWSER_BIN` переопределяет путь к браузеру, `APP_URL` — адрес уже
+  запущенного приложения (тогда backend поднимать отдельно).
+
+Проверки: загрузка `.app` и бренда, `canvas.maplibregl-canvas` и слой
+`routes-line`, список подрядчиков из `/api/contractors`, селектор движков
+`swgi`/`hgs`, пустой старт, успешная сборка (`.timeline-row` > 0), отрисованные
+маршруты, активный плейбек, отсутствие `console.error`. Скрипт печатает
+`PASS/FAIL` по каждому пункту и итог `N/M checks passed`.
 
 ## 8. Pre-commit
 
@@ -161,3 +173,53 @@ uv run poe hooks
 `uv run poe <task>`: `check`, `hgs-build`, `hgs-check`, `test-all`,
 `web-check`, `openapi-check`, `docs-check`, `secrets-check`, `e2e`.
 Локально те же задачи — достаточная проверка перед PR.
+
+## 11. Тесты
+
+```text
+tests/
+├── unit/          # быстрые юнит-тесты домена/движков/сервисов
+├── integration/   # HTTP API через TestClient, сборка планов
+├── golden/        # эталонные примеры и бенчмарки
+└── e2e/           # browser_scenarios.cjs (headless Chromium/Edge)
+```
+
+Юнит-тесты SPA лежат рядом с исходниками (`web/src/*.test.ts`), их подхватывает
+Vitest без отдельной конфигурации.
+
+Быстрый запуск:
+
+```bat
+set PYTHONPATH=src
+.venv\Scripts\python.exe -m pytest -q
+cd web && npm test && npm run build
+node tests/e2e/browser_scenarios.cjs
+```
+
+Маркеры: `requires_hgs` (пропускается без бинарника), `slow` (долгие),
+`e2e`. Тесты не требуют сторонних пакетов кроме dev-группы. E2E не входит в
+`verify`; он в `verify-full` и требует Edge/Chrome.
+
+## 12. Ограничения окружения и отклонения
+
+Сознательные отклонения, влияющие на локальную работу:
+
+- **HGS собрается MSYS2 UCRT64 `g++`**, если нет CMake/MSVC (статическая
+  линковка; `ucrt64\bin` не нужен в `PATH`). CI может использовать CMake —
+  см. [`adr/0005-hgs-toolchain.md`](adr/0005-hgs-toolchain.md).
+- **PyPI:** если `files.pythonhosted.org` недоступен, для установок
+  используется зеркало (`UV_DEFAULT_INDEX=...`); в CI — стандартный index.
+- **`.venv.stale`** — чужое окружение (Python 3.15); не трогать. Рабочее —
+  `.venv` (Python 3.12).
+- **mypy strict** включён для `core.*` и `api.*`; legacy-модули (`domain`,
+  `engines`, `services`, `analytics`, `simulator`, `plan`, `cli`) пока с
+  `ignore_errors` (ratchet).
+- **`analytics/web.py`** (операторский дашборд) — отдельный пилот на stdlib
+  `http.server`; продуктовый API — FastAPI в `src/shiftplan/api/`.
+- **Демо-артефакты** `data/examples/demo_plan_city.json` и
+  `demo_gps_city.json` воспроизводятся `poe demo-regen`; см.
+  [`data.md`](data.md) §7 и [`adr/0006-large-data.md`](adr/0006-large-data.md).
+- **`fetch_tiles.py` / `fetch_city_map.py`** — сетевые скрипты без
+  smoke-тестов (сеть не замокана); запускать осознанно.
+- **Семафор расчётов** жёстко равен 2 (`services/api_logic.PLAN_SEMAPHORE`);
+  отдельной настройки больше нет.

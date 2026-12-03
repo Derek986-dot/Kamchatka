@@ -1,5 +1,6 @@
 import type { FeatureCollection, LineString, Point } from "geojson";
 import type { components } from "./api/generated";
+import type { ReasonChoice } from "./reasons";
 
 /**
  * Типы ответов API сгенерированы из `docs/openapi.json` (`npm run gen:api`).
@@ -153,11 +154,91 @@ export interface GpsDeviation {
   street: string;
   vehicle?: string;
   planned_street?: string;
+  /** Плановое ребро и фактическое (у объезда) для обучения политики. */
+  planned_edge_id?: string;
+  actual_edge_id?: string;
   geometry: [number, number][];
   reason: string;
   time_s: number;
   comment?: string;
   status: "new" | "saved";
+}
+
+/**
+ * Отзыв оператора для обучения edge policy (WP3). Форма совпадает с
+ * телом `POST /api/analytics/policy/preview`.
+ */
+export interface PolicyReview {
+  edge_id?: string;
+  planned_edge_id?: string;
+  actual_edge_id?: string;
+  event_type: "missing_pass" | "extra_pass" | "deviation";
+  reason?: string;
+  vehicle_id?: string;
+  shift_id?: string;
+  comment?: string;
+  planned_street?: string;
+  actual_street?: string;
+}
+
+/** Правило одного ребра в политике (`shiftplan-edge-policy/1`). */
+export interface PolicyEdgeRule {
+  travel_multiplier: number;
+  priority_multiplier: number;
+  skip_service: boolean;
+}
+
+export interface PolicyEdge extends Partial<PolicyEdgeRule> {
+  evidence?: Record<string, unknown>;
+}
+
+/** Версионируемая политика рёбер, которую строит backend. */
+export interface EdgePolicy {
+  schema_version: string;
+  version: string;
+  status: "candidate" | "approved";
+  defaults?: Partial<PolicyEdgeRule>;
+  edges: Record<string, PolicyEdge>;
+  based_on?: string[];
+}
+
+/** Строка таблицы «Влияние на веса» из preview. */
+export interface PolicyEdgeRow {
+  edge_id: string;
+  planned_edge_id: string | null;
+  actual_edge_id: string | null;
+  travel_before: number;
+  travel_after: number;
+  priority_before: number;
+  priority_after: number;
+  skip_service: boolean;
+  reasons: Record<string, number>;
+  explanation: string;
+}
+
+/** Пример объезда/пропуска для карточек UI. */
+export interface PolicyExample {
+  kind: string;
+  vehicle_id?: string | null;
+  planned_edge_id: string;
+  actual_edge_id: string;
+  planned_street?: string | null;
+  actual_street?: string | null;
+  reason?: string;
+}
+
+export interface PolicyPreview {
+  ok: boolean;
+  policy: EdgePolicy;
+  edges: PolicyEdgeRow[];
+  examples: PolicyExample[];
+  explanation: string[];
+}
+
+export interface PreviewPolicyRequest {
+  reviews: PolicyReview[];
+  min_support?: number;
+  current_policy?: EdgePolicy | null;
 }
 
 export interface AnalyticsDemo {
@@ -183,6 +264,8 @@ export interface BuildRequest {
   engine?: string;
   shift_start?: string;
   ways_per_plow?: number;
+  /** Утверждённая политика рёбер влияет на веса проезда/срочности. */
+  edge_policy?: EdgePolicy | null;
 }
 
 export interface BuildResult {
@@ -192,6 +275,9 @@ export interface BuildResult {
   /** `null` для HGS-района: сервер явно сообщает, что аналитики нет (T2.12). */
   analytics: AnalyticsDemo | null;
   engine: string;
+  /** Применена ли edge policy к этому плану и её версия. */
+  edge_policy_applied?: boolean;
+  edge_policy_version?: string | null;
 }
 
 export type LonLatBbox = [number, number, number, number];
@@ -207,6 +293,7 @@ export const TIMEOUTS = {
   contractors: 10_000,
   build: 180_000,
   excel: 180_000,
+  preview: 30_000,
 } as const;
 
 /**
@@ -369,6 +456,51 @@ export async function buildDemoPlan(
   } catch (error) {
     if (external?.aborted) throw cancelledError();
     throw toApiError(error, TIMEOUTS.build);
+  } finally {
+    done();
+  }
+}
+
+export async function previewAnalyticsPolicy(
+  request: PreviewPolicyRequest,
+  external?: AbortSignal,
+): Promise<PolicyPreview> {
+  const { signal, done } = timeoutSignal(TIMEOUTS.preview, external);
+  try {
+    const response = await fetch("/api/analytics/policy/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+      signal,
+    });
+    if (!response.ok) throw await errorFromResponse(response);
+    const payload = (await response.json().catch(() => null)) as
+      | (PolicyPreview & { ok?: boolean; error?: { message?: string } })
+      | null;
+    if (!payload) throw new ApiError("backend вернул пустой preview");
+    if (payload.ok === false) {
+      throw new ApiError(payload.error?.message ?? "preview вернул ошибку");
+    }
+    if (!payload.policy) throw new ApiError("preview не вернул политику");
+    return payload;
+  } catch (error) {
+    if (external?.aborted) throw cancelledError();
+    throw toApiError(error, TIMEOUTS.preview);
+  } finally {
+    done();
+  }
+}
+
+/** Список причин с сервера; `null` — сервер недоступен (есть локальный). */
+export async function fetchAnalyticsReasons(): Promise<ReasonChoice[] | null> {
+  const { signal, done } = timeoutSignal(TIMEOUTS.contractors);
+  try {
+    const response = await fetch("/api/analytics/reasons", { signal });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as { reasons?: ReasonChoice[] };
+    return Array.isArray(payload.reasons) ? payload.reasons : null;
+  } catch {
+    return null;
   } finally {
     done();
   }

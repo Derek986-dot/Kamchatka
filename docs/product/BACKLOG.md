@@ -1312,3 +1312,93 @@ e2e: кандидат → approve → план изменился → rollback �
 ---
 _Обновлено: развёрнутая карточка (что/как/пример/чеклист)._
 
+## 6. Процесс, роли, DoR/DoD, метки
+
+Этот раздел заменяет бывшие `docs/product/README.md` и `docs/product/labels.md`.
+
+### Статусы и доска
+
+Колонки Kanban: **Backlog → Ready → In Progress → Review → Done** (`Blocked`
+живёт внутри In Progress с меткой `state::blocked`).
+
+| Статус в карточке | Колонка | Смысл |
+|---|---|---|
+| `todo` | Backlog | задача описана, но не готова к старту |
+| `ready` | Ready | пройден DoR, можно брать |
+| `in-progress` | In Progress | есть исполнитель |
+| `review` | Review | код/док готов, идёт ревью |
+| `done` | Done | пройден DoD |
+| `blocked` | In Progress | есть блокер, нужен комментарий |
+
+Меняйте только поле `Статус:` в карточке и синхронизируйте issue. В
+`issues.csv` статуса нет: импорт создаёт открытые issues, начальный статус — в
+карточках.
+
+### Роли
+
+Роли — шаблон распределения под свою команду.
+
+| Роль | Отвечает за | Предмет |
+|---|---|---|
+| Product/Lead | Discovery, приоритеты, приёмка, релиз | все |
+| Map engineer | граф, геометрия, city-адаптер, GPS | Карта |
+| Algorithm engineer | HGS/SWGI, погрузка, калибровка, Excel | Алгоритм |
+| Frontend/API engineer | UI, HTTP API, производительность UI | Сайт |
+| QA | regression/perf/acceptance, CI-зелёный | все |
+| DevOps | репозиторий, CI, секреты, релиз | Сайт/инфра |
+
+### Definition of Ready (DoR)
+
+1. цель и понятный результат;
+2. затронутые файлы/модули;
+3. acceptance-критерии (проверяемые);
+4. зависимость/блокеры указаны;
+5. оценка (S/M/L или часы) и исполнитель.
+
+### Definition of Done (DoD)
+
+1. код/док/данные внесены;
+2. regression-тест (или явное решение «не тестируем» с причиной);
+3. документация обновлена (`README`/`docs/`/контракт);
+4. CI зелёный (без HGS тесты не падают);
+5. ревью пройдено, issue закрыт, коммит со ссылкой на ID.
+
+### Таксономия меток
+
+Имена одинаковы для GitLab/GitHub, чтобы CSV и ручное создание совпадали.
+
+Предмет (одна): `track::map`, `track::algorithm`, `track::web`, `track::infra`.
+
+Приоритет (один): `prio::P0` (блокер/безопасность), `prio::P1` (целостность,
+производительность, UX), `prio::P2` (поддерживаемость, доки, упаковка).
+
+Этап: milestones `M0 Discovery` … `M7 Post-release` (или метки `stage::M0`…`M7`).
+
+Тип (одна-две): `type::bug`, `type::feature`, `type::test`, `type::docs`,
+`type::chore`, `type::security`.
+
+Состояние: `state::blocked`, `state::needs-review`, `state::needs-info`.
+
+Связь с дефектами: `finding::F-xx` (трассировка к `PROJECT_REVIEW.md`).
+
+```bat
+glab label create "track::map" --color "#1f78b4"
+glab label create "prio::P0"  --color "#d62728"
+```
+
+Если `glab` нет — создайте метки в UI (**Settings → Labels → New label**).
+
+### Где живёт проект
+
+Рабочий remote — GitHub `Derek986-dot/Kamchatka` (private): milestones `M0…M7`,
+таксономия меток, Project-доска «Kamchatka — Kanban» и issues `MAP/ALG/WEB`.
+Рабочие ветки — `feat/<ID>-<slug>`, `fix/<ID>-<slug>`, `docs/<ID>-<slug>`.
+Импорт в GitLab: **Issues → Import CSV** → `docs/product/issues.csv` (сначала
+создайте milestones и метки).
+
+### Секреты
+
+`opencode.json` живёт **вне** репозитория. Ключ Polza — только в env
+`POLZA_API_KEY` (в конфиге `{env:POLZA_API_KEY}`); `.env`, `*.pem`, `*.key` — в
+`.gitignore`.
+

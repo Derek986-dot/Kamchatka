@@ -181,6 +181,74 @@
         ]
       }
     },
+    "/api/analytics/policy/preview": {
+      "post": {
+        "operationId": "preview_policy_api_analytics_policy_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview Policy Api Analytics Policy Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview edge weights from operator reasons",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/analytics/reasons": {
+      "get": {
+        "operationId": "reasons_api_analytics_reasons_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Reasons Api Analytics Reasons Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Canonical operator reasons",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
     "/api/city/adapt": {
       "post": {
         "operationId": "adapt_city_api_city_adapt_post",

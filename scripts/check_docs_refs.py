@@ -2,9 +2,8 @@
 """F-33: найти ссылки на документацию, которых нет в репозитории.
 
 Сканирует код, тесты и конфиги (не сами markdown-файлы) на упоминания путей
-вида ``docs/...``, ``backend/...``, ``GPS_CSV.md`` и проверяет, что файл
-существует. Документация переезжает в ``docs/`` в WP8; этот инструмент нужен,
-чтобы переезд не оставил висячих ссылок.
+вида ``docs/...``, ``src/...``, ``native/...`` и проверяет, что файл
+существует.
 
 Запуск::
 
@@ -59,11 +58,9 @@ SCAN_EXTS = {
 # Путь с явным префиксом проекта и документным расширением.
 PATH_RE = re.compile(
     r"(?<![\w./-])"
-    r"((?:docs|backend|native|scripts|tests|web|frontend|data)"
+    r"((?:docs|backend|native|scripts|tests|web|frontend|data|src)"
     r"/[\w./%+-]+\.(?:md|json|ya?ml|toml))"
 )
-# Голое имя известного документа (CONTRACT.md, GPS_CSV.md, ...).
-BARE_RE = re.compile(r"(?<![\w./-])((?:CONTRACT|GPS_CSV|SPEC|ANALYTICS)\.md)")
 
 
 def iter_source_files(root: str):
@@ -113,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         except OSError:
             continue
         for lineno, line in enumerate(lines, 1):
-            for match in (*PATH_RE.finditer(line), *BARE_RE.finditer(line)):
+            for match in PATH_RE.finditer(line):
                 ref = match.group(1)
                 if not resolve(root, path, ref, basenames):
                     dangling.append((os.path.relpath(path, root), lineno, ref))

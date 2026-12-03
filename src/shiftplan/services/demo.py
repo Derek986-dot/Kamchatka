@@ -24,6 +24,7 @@ import re
 import sys
 
 from shiftplan.console import configure_stdio
+from shiftplan.domain.policy import priority_multiplier, skip_service, travel_multiplier
 
 PROJECT_ROOT = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -34,7 +35,6 @@ DEFAULT_OUTPUT = os.path.join(PROJECT_ROOT, "data", "examples", "demo_plan_city.
 WORK_SPEED_MPS = 15_000 / 3600  # plow while clearing
 TRAVEL_SPEED_MPS = 40_000 / 3600  # empty equipment
 LOADER_SPEED_MPS = 25_000 / 3600
-GPS_TRUCK_SPEED_MPS = 11_000 / 3600
 SHIFT_END_S = 12 * 3600
 
 # Depot: one central point every vehicle leaves from and returns to.
@@ -73,7 +73,9 @@ def nearest_node(nodes, lon, lat):
 
 
 class Router:
-    def __init__(self, graph):
+    def __init__(self, graph, edge_policy=None):
+        self.edge_policy = edge_policy if edge_policy else None
+        self.weighted = self.edge_policy is not None
         self.coords = {}
         self.adj = {}
         for node in graph.get("nodes", []):
@@ -108,7 +110,11 @@ class Router:
                 if banned and edge["id"] in banned:
                     continue
                 neighbor = edge["v"]
-                candidate = distance + edge["length"]
+                if self.weighted:
+                    cost = edge["length"] * travel_multiplier(self.edge_policy, edge["id"])
+                else:
+                    cost = edge["length"]
+                candidate = distance + cost
                 if candidate < distances.get(neighbor, float("inf")):
                     distances[neighbor] = candidate
                     previous[neighbor] = (node, edge)
@@ -125,8 +131,10 @@ class Router:
         coordinates = [self.coords[start]]
         for edge in edges:
             coordinates.extend(edge["geometry"][1:])
+        # Стоимость выбора взвешена, но таймлайн считает фактическую длину.
+        total_length = sum(edge["length"] for edge in edges) if self.weighted else distances[end]
         return (
-            distances[end],
+            total_length,
             coordinates,
             [edge["id"] for edge in edges],
             [edge for edge in edges],
@@ -510,7 +518,16 @@ def snow_profile(snow_cm):
     }
 
 
-def build_plan(graph, plow_count, loader_count, truck_count, ways_per_plow, bbox=None, snow_cm=8.0):
+def build_plan(
+    graph,
+    plow_count,
+    loader_count,
+    truck_count,
+    ways_per_plow,
+    bbox=None,
+    snow_cm=8.0,
+    edge_policy=None,
+):
     try:
         plow_count = int(plow_count)
         loader_count = int(loader_count)
@@ -529,7 +546,7 @@ def build_plan(graph, plow_count, loader_count, truck_count, ways_per_plow, bbox
     if not 1 <= ways_per_plow <= 20:
         raise SystemExit("улиц на плуг должно быть от 1 до 20")
 
-    router = Router(graph)
+    router = Router(graph, edge_policy)
     need = plow_count * ways_per_plow
     all_ways = candidate_ways(graph, min_length=0.0)
     ways = [way for way in all_ways if way["length"] >= 700.0]
@@ -549,6 +566,13 @@ def build_plan(graph, plow_count, loader_count, truck_count, ways_per_plow, bbox
             ways.append(way)
             known.add(way["way_id"])
         ways.sort(key=lambda item: item["length"], reverse=True)
+    if edge_policy is not None:
+        # Закрытые улицы исключаются из уборки; приоритет сортирует выбор выше.
+        ways = [way for way in ways if not skip_service(edge_policy, "way:" + str(way["way_id"]))]
+        ways.sort(
+            key=lambda item: priority_multiplier(edge_policy, "way:" + str(item["way_id"])),
+            reverse=True,
+        )
     if not ways:
         raise SystemExit("В выбранном районе нет подходящих улиц для маршрутов")
     demo_note = None

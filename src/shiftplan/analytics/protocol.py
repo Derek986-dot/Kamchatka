@@ -12,16 +12,10 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 
-REASONS = (
-    "closure",
-    "dispatcher_change",
-    "traffic",
-    "equipment_fault",
-    "loading_queue",
-    "gps_gap",
-    "other",
-    "unknown",
-)
+from .reasons import CANONICAL_REASONS, normalize_reason
+
+# Backwards-compatible alias: the canonical taxonomy lives in ``reasons.py``.
+REASONS = CANONICAL_REASONS
 
 
 def utc_now():
@@ -62,7 +56,7 @@ def event_contract(event):
     out["analysis_id"] = out["analysis_id"] or event.get("calculation_id")
     out["plan"] = plan
     out["gps"] = gps
-    out["reason"] = out["reason"] if out["reason"] in REASONS else "unknown"
+    out["reason"] = normalize_reason(out["reason"])
     out["related_step_ids"] = list(event.get("related_step_ids", event.get("plan_step_ids", [])))
     out["gps_fragment_ids"] = list(event.get("gps_fragment_ids", gps.get("fragment_ids", [])))
     out["review"] = {
@@ -272,6 +266,7 @@ class ProtocolStore:
             raise ConflictError("protocol version is stale or event is missing")
         if status not in ("confirmed", "rejected", "open"):
             raise ValueError("status must be confirmed, rejected, or open")
+        reason = normalize_reason(reason)
         if reason not in REASONS:
             raise ValueError("unknown reason code")
         event = json.loads(row["event_json"])

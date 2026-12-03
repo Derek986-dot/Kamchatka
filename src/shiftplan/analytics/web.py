@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from ..domain.policy import DEFAULTS
 from . import workflow
+from .policy_explain import explain_edge_rule
 from .policy_learning import collect_signals
 from .protocol import REASONS, ConflictError, ProtocolStore, event_contract
 
@@ -336,21 +337,13 @@ def _policy_rows(policy, *, before_usage=None, after_usage=None, by_shift=None):
 
 
 def _explanation_line(row):
-    parts = []
-    if abs(row["travel_multiplier"] - 1.0) > 1e-9:
-        parts.append(f"travel ×{row['travel_multiplier']:g}")
-    if abs(row["priority_multiplier"] - 1.0) > 1e-9:
-        parts.append(f"priority ×{row['priority_multiplier']:g}")
-    if row["skip_service"]:
-        parts.append("уборка отключена")
-    evidence = row.get("evidence") or {}
-    basis = "подтверждено смен: missing {}, extra {}, deviation {}".format(
-        evidence.get("missing_shifts", 0),
-        evidence.get("extra_shifts", 0),
-        evidence.get("deviation_shifts", 0),
-    )
-    text = f"{row['edge_id']}: " + (", ".join(parts) if parts else "без изменений")
-    text += f" ({basis})"
+    rule = {
+        "travel_multiplier": row["travel_multiplier"],
+        "priority_multiplier": row["priority_multiplier"],
+        "skip_service": row["skip_service"],
+        "evidence": row.get("evidence") or {},
+    }
+    text = explain_edge_rule(row["edge_id"], rule)
     if (
         row.get("route_uses_before") is not None
         and row.get("route_uses_after") is not None

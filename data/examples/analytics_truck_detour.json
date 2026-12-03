@@ -1,0 +1,21 @@
+{
+  "name": "Самосвал объехал перекрытие",
+  "shift_id": "demo/2026-12-02",
+  "reviews": [
+    {
+      "edge_id": "101>102",
+      "planned_edge_id": "101>102",
+      "actual_edge_id": "101>103",
+      "event_type": "deviation",
+      "reason": "wrong_street",
+      "vehicle_id": "С-01",
+      "comment": "Объехал перекрытие по Объездной"
+    }
+  ],
+  "expected": {
+    "planned_edge": "101>102",
+    "actual_edge": "101>103",
+    "travel_after_gt": 1.0,
+    "priority_after_gte": 1.0
+  }
+}

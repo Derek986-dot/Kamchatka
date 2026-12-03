@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@gravity-ui/uikit";
-import { ApiError, engineOptions, type Contractor, type Health, type LonLatBbox } from "../api";
+import { ApiError, engineOptions, type Contractor, type EdgePolicy, type Health, type LonLatBbox } from "../api";
 import { classLabel, fmtDateTime, fmtDuration, planStats, plural, workStreets, type Vehicle } from "../demo";
 import { draftSignature, type PlannerBuildParams, type ShiftHistoryEntry } from "../params";
+import { policyEdgeCount } from "../policy";
 
 type Phase = "idle" | "building" | "done" | "error";
 
@@ -38,6 +39,9 @@ interface Props {
   history: ShiftHistoryEntry[];
   onRestoreHistory: (entry: ShiftHistoryEntry) => void;
   onDeleteHistory: (id: string) => void;
+  /** Утверждённая политика рёбер: бейдж и сброс (TZ §3.4). */
+  edgePolicy?: EdgePolicy | null;
+  onResetPolicy?: () => void;
 }
 
 const DEFAULT_DISTRICT: LonLatBbox = [158.453, 52.889, 158.833, 53.177];
@@ -66,6 +70,8 @@ export function PlannerPanel({
   history,
   onRestoreHistory,
   onDeleteHistory,
+  edgePolicy,
+  onResetPolicy,
 }: Props) {
   const [contractorId, setContractorId] = useState(contractors[0]?.id ?? "");
   const [snow, setSnow] = useState(initialParams?.snow ?? 8);
@@ -247,6 +253,20 @@ export function PlannerPanel({
         <h2>Смена</h2>
         <p className="muted">Подрядчик, район обработки и параметры снегопада.</p>
       </div>
+
+      {edgePolicy && (
+        <div className={`policy-badge ${edgePolicy.status}`}>
+          <span>
+            Политика рёбер: {edgePolicy.version} ({policyEdgeCount(edgePolicy)}{" "}
+            {plural(policyEdgeCount(edgePolicy), ["ребро", "ребра", "рёбер"])})
+          </span>
+          {onResetPolicy && (
+            <button type="button" onClick={onResetPolicy}>
+              Сбросить
+            </button>
+          )}
+        </div>
+      )}
 
       <label className="field">
         <span>Подрядчик</span>

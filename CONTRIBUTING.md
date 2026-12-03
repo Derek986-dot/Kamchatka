@@ -2,7 +2,7 @@
 
 Задачи — в issues (`MAP-xx` / `ALG-xx` / `WEB-xx`), работа — в отдельной ветке,
 слияние — через pull request с зелёным CI. Правила продукта, роли и DoR/DoD —
-[`docs/product/README.md`](docs/product/README.md); что за продукт и сценарии —
+[`docs/product/BACKLOG.md`](docs/product/BACKLOG.md); что за продукт и сценарии —
 [`docs/PRODUCT.md`](docs/PRODUCT.md). Индекс документации —
 [`docs/README.md`](docs/README.md).
 
@@ -14,7 +14,7 @@
 | `native/hgs/` | C++17 ядро HGS и его README |
 | `scripts/` | сборка HGS, проверки web/docs/secrets, bench, генераторы |
 | `web/` | React + Vite SPA (единственный фронтенд) |
-| `data/` | карты, примеры, сценарии, GPS (см. `data/README.md`) |
+| `data/` | карты, примеры, сценарии, GPS (см. `docs/data.md`) |
 | `tests/` | pytest и e2e-сценарии |
 | `docs/` | контракты, runbook, алгоритмы, ADR |
 
@@ -84,8 +84,8 @@ uv run poe docs-check     :: висячие ссылки на файлы
 uv run poe secrets-check  :: проверка секретов
 ```
 
-`openapi-check` объявлена в `pyproject.toml`, но скрипт `scripts/openapi_check.py`
-пока отсутствует (см. `docs/BLOCKERS.md`, B-05).
+`openapi-check`, `docs-check`, `secrets-check`, `web-check` и `web-types-check`
+реализованы в `scripts/` и входят в `poe verify`.
 
 Без собранного HGS тесты с маркером `requires_hgs` пропускаются, а не падают.
 CLI/API при `engine=hgs` без бинарника возвращают понятную ошибку; молчаливого
@@ -106,7 +106,7 @@ uv run poe e2e
 - [ ] пройдены `check` и релевантные задачи (`test-all`, `hgs-check`, `web-check`);
 - [ ] документация/контракт обновлены, если менялись форматы:
       [`docs/contract.md`](docs/contract.md), [`docs/API.md`](docs/API.md),
-      `data/README.md`, [`docs/gps-csv.md`](docs/gps-csv.md);
+      [`docs/data.md`](docs/data.md), [`docs/gps-csv.md`](docs/gps-csv.md);
 - [ ] при изменении поведения алгоритма обновлён соответствующий файл в
       [`docs/algorithms/`](docs/algorithms/);
 - [ ] в PR есть «как проверить» и ссылка на issue;
@@ -115,7 +115,8 @@ uv run poe e2e
 ## 6. Стиль кода
 
 - Python 3.10+, `from __future__ import annotations` в новых модулях, типы в
-  новых публичных функциях; план ужесточения — [`docs/typing-ratchet.md`](docs/typing-ratchet.md).
+  новых публичных функциях; strict включён для `core.*`/`api.*`, остальные — в
+  ratchet (mypy overrides в `pyproject.toml`).
 - Формат и линт — `ruff` (`line-length = 100`), импорты сортирует `ruff`.
 - C++ — C++17, без внешних зависимостей кроме `json.hpp`.
 - TypeScript — strict; SPA не считает маршруты и не читает файловые пути, только
@@ -147,4 +148,4 @@ uv run poe e2e
 ## 9. Вопросы
 
 Открывайте issue с метками `track::*`, `prio::*`, `type::*` (таксономия —
-[`docs/product/labels.md`](docs/product/labels.md)) или спрашивайте в PR.
+[`docs/product/BACKLOG.md`](docs/product/BACKLOG.md#таксономия-меток)) или спрашивайте в PR.

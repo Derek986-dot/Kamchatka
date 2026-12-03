@@ -12,7 +12,7 @@ assignees: ""
 
 ## Что ожидалось
 
-<!-- Ссылка на контракт: docs/API.md, data/README.md, docs/PRODUCT.md. -->
+<!-- Ссылка на контракт: docs/API.md, docs/data.md, docs/PRODUCT.md. -->
 
 ## Как воспроизвести
 

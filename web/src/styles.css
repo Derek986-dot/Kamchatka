@@ -428,3 +428,41 @@ body {
   .timeline-row { grid-template-columns: 88px minmax(0, 1fr); }
   .toast { left: 12px; right: 12px; transform: none; text-align: center; }
 }
+
+/* --- WP3: edge policy (влияние причин, примеры, бейдж) --- */
+.policy { gap: 10px; }
+.policy-actions { align-items: center; gap: 10px; }
+.policy-actions small { color: var(--muted); font-size: 11px; }
+.policy-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+.policy-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.policy-table th,
+.policy-table td { padding: 6px 8px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
+.policy-table th { font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: #faf9f6; white-space: nowrap; }
+.policy-table tr:last-child td { border-bottom: 0; }
+.policy-table td code { font-size: 11px; }
+.policy-table td small { display: block; color: var(--muted); font-size: 10px; }
+.policy-delta { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; }
+.policy-delta.up { color: #a52217; }
+.policy-delta.down { color: #11663f; }
+.policy-delta.same { color: var(--muted); }
+.policy-explain { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; }
+.policy-explain li { font-size: 10px; color: var(--muted); }
+.policy-example {
+  display: flex; flex-direction: column; gap: 4px; padding: 10px;
+  border: 1px solid var(--border); border-radius: 12px; background: #fbfaf7;
+}
+.policy-example b { font-size: 12px; }
+.policy-example > small { font-size: 11px; color: var(--muted); }
+.policy-example-meta { display: flex; flex-direction: column; gap: 1px; }
+.policy-example-meta span { font-size: 10px; color: #4a5160; }
+.policy-example button { align-self: flex-start; }
+.policy-badge {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 10px; border-radius: 12px; font-size: 11px;
+  background: #fff4c2; border: 1px solid #f0dc8a; color: #6b5400;
+}
+.policy-badge.approved { background: #eaf7ef; border-color: #bfe3ce; color: #11663f; }
+.policy-badge button {
+  border: 1px solid currentColor; border-radius: 8px; background: transparent;
+  padding: 3px 8px; font: inherit; font-size: 10px; cursor: pointer; color: inherit;
+}

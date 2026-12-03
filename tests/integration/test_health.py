@@ -42,7 +42,7 @@ def test_health_ok(client: TestClient) -> None:
     assert body["default_engine"] == "swgi"
 
     engines = body["engines"]
-    assert [engine["name"] for engine in engines] == ["swgi", "hgs", "lns"]
+    assert [engine["name"] for engine in engines] == ["swgi", "hgs"]
     assert engines[0]["available"] is True
     assert all(isinstance(engine["available"], bool) for engine in engines)
 

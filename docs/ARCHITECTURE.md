@@ -57,7 +57,7 @@ Kamchatka/
 │
 ├── tests/                    unit / integration / e2e
 ├── scripts/                  poe-инструменты (build/check/verify)
-├── docs/                     документация (этот файл, API, ADR, BLOCKERS)
+├── docs/                     документация (этот файл, API, ADR, runbook)
 └── pyproject.toml            пакет, ruff/mypy/pytest/poe
 ```
 
@@ -73,7 +73,7 @@ Kamchatka/
 - `examples/gps_minimal.csv`, `trackers_minimal.csv` — GPS и привязка трекеров.
 - `examples/snapshot_minimal.json` — пример снимка плана.
 
-Типы и схемы: `data/README.md`. Данные read-only для backend; результат
+Типы и схемы: `data.md`. Данные read-only для backend; результат
 планирования возвращается по API или пишется в `out/` явными утилитами.
 
 ### 3.2 `domain/` — конвейер
@@ -94,7 +94,7 @@ Kamchatka/
 ### 3.3 `native/hgs` — C++ solver
 
 - CLI: `hgs input.json output.json` (`-` = stdin/stdout).
-- Контракт: `native/hgs/README.md`.
+- Контракт: `algorithms/hgs.md`.
 - Не знает про снег/карту: только задачи, машины, матрицы, objective.
 - Python-адаптер `engines/hgs_cpp.py` строит компактные матрицы и валидирует выход.
 - Разрешение бинарника: `--hgs` → `SHIFTPLAN_HGS` →
@@ -192,22 +192,22 @@ operator dashboard (analytics.web, T4.5) или JSON
 
 | Артефакт | Тип | Где описан |
 |---|---|---|
-| `input.json` | объект: `meta/nodes/edges/traffic_lights/load_points/dump/vehicles` | `data/README.md`, `docs/legacy/CONTRACT.md` §1 |
-| `plan.json` | объект: `meta/unreachable/road_events/windrows/leftovers/loads/vehicles/metrics` | `docs/API.md`, `docs/legacy/CONTRACT.md` |
-| Excel | листы `meta/nodes/edges/traffic_lights/load_points/dump/dump_polygon/plows/loaders/trucks` | `data/README.md` |
-| snapshot | `shiftplan-snapshot-store/1`: `zone/graph/versions[]` | `docs/legacy/CONTRACT.md` §7 |
-| GPS CSV | `tracker_id,timestamp,lat,lon` + опции | `data/README.md`, `GPS_CSV.md` |
-| HGS instance/result | `classes/tasks/vehicles/objective/params` -> `status/routes/...` | `native/hgs/README.md` |
+| `input.json` | объект: `meta/nodes/edges/traffic_lights/load_points/dump/vehicles` | `data.md`, `contract.md` §1 |
+| `plan.json` | объект: `meta/unreachable/road_events/windrows/leftovers/loads/vehicles/metrics` | `docs/API.md`, `contract.md` |
+| Excel | листы `meta/nodes/edges/traffic_lights/load_points/dump/dump_polygon/plows/loaders/trucks` | `data.md` |
+| snapshot | `shiftplan-snapshot-store/1`: `zone/graph/versions[]` | `contract.md` §7 |
+| GPS CSV | `tracker_id,timestamp,lat,lon` + опции | `data.md`, `gps-csv.md` |
+| HGS instance/result | `classes/tasks/vehicles/objective/params` -> `status/routes/...` | `algorithms/hgs.md` |
 | HTTP API | JSON-объекты по endpoint | `docs/API.md`, `docs/openapi.json` |
-| city graph | `nodes[{id,lon,lat}]`, `edges[{id,u,v,width_m,length_m,...}]` | `data/README.md` |
-| city scenario | `meta/vehicles/dump/load_points/traffic_lights/required` | `data/README.md` |
+| city graph | `nodes[{id,lon,lat}]`, `edges[{id,u,v,width_m,length_m,...}]` | `data.md` |
+| city scenario | `meta/vehicles/dump/load_points/traffic_lights/required` | `data.md` |
 
 ## 6. Выбор движка
 
 - API: `default_engine` из `SNEGOPLAN_DEFAULT_ENGINE` (по умолчанию `swgi`).
 - Запрос `POST /api/plan` может явно указать `"engine":"hgs"`.
 - `hgs` без бинарника -> HTTP `422` с командой сборки.
-- CLI `serve --engine {swgi,hgs,lns}` задаёт дефолт API.
+- CLI `serve --engine {swgi,hgs}` задаёт дефолт API.
 - Snapshot/аналитика фиксируют движок, которым реально считали.
 
 ## 7. Ошибки и статусы API
@@ -239,7 +239,7 @@ operator dashboard (analytics.web, T4.5) или JSON
 - Тяжёлое планирование — под `PLAN_SEMAPHORE` (2 одновременных расчёта);
   ручки выполняются в threadpool, event loop не блокируется.
 - `analytics/web.py` (операторский дашборд) — отдельный локальный пилот на
-  stdlib `http.server`; см. B-09 в `docs/BLOCKERS.md`.
+  stdlib `http.server`; см. B-09 в `runbook.md`.
 - Секреты не хранить в репозитории; проверяется `poe secrets-check`.
 
 ## 9. Решения (ADR-кратко)
@@ -254,11 +254,11 @@ operator dashboard (analytics.web, T4.5) или JSON
    пишутся в `out/` явными утилитами.
 5. **Единый пакет `src/shiftplan/`** — legacy `backend/`/`frontend/` удалены;
    `domain`/`engines`/`services` постепенно типизируются (см.
-   `docs/typing-ratchet.md`).
+   `pyproject.toml`).
 
 ## 10. Известный технический долг
 
-См. `docs/BLOCKERS.md` и `docs/PROJECT_ANALYSIS.md`. Для текущей сборки важны:
+См. `runbook.md` и `../PROJECT_REVIEW.md`. Для текущей сборки важны:
 
 - F-01: ключ Polza ждёт отзыва/ротации (в конфиге уже только env).
 - F-13/F-14: `analytics/web.py` (потоки/XSS) и производительность карты.

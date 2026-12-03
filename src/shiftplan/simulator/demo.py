@@ -172,29 +172,6 @@ def _review_events(store, protocol, author="demo-operator"):
     return store.get(protocol["protocol_id"])
 
 
-def _plan_variant_metrics(input_path, profile, *, hgs, time_limit, seed):
-    """Plan the same daily input under one cost profile and HGS settings."""
-    data = json.load(open(input_path, encoding="utf-8"))
-    if profile:
-        data.setdefault("meta", {})["calibration_profile"] = profile
-    problem = Problem(data)
-    plan = build_plan(
-        problem, engine="hgs", hgs_binary=hgs, hgs_time_limit_s=time_limit, hgs_seed=seed
-    )
-    work = [
-        s
-        for v in plan.get("vehicles", [])
-        for s in v.get("timeline", [])
-        if s.get("kind") == "work"
-    ]
-    return {
-        "work_steps": len(work),
-        "work_seconds": round(sum(s["end_s"] - s["start_s"] for s in work), 3),
-        "hgs_seed": seed,
-        "scenario": os.path.basename(input_path),
-    }
-
-
 def _plan_summary(plan, scenario):
     work = [
         s

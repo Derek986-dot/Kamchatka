@@ -40,6 +40,32 @@ def _task_key(step):
     return step.get("task_id") or f"{step.get('edge_ids', ['?'])[0]}-{step.get('pass')}"
 
 
+def _nearest_planned_step(active_steps, passage, window_s=1800):
+    """Ближайший по времени рабочий шаг машины (для deviation).
+
+    Учитываем только ``type == "work"`` и, при наличии, ту же машину. Шаг
+    считается связанным, если разница со входом проезда не больше ``window_s``.
+    """
+    entry = _dt(passage.get("entry_utc"))
+    if entry is None:
+        return None
+    vehicle = passage.get("vehicle_id")
+    candidates = [
+        s
+        for s in active_steps
+        if s.get("type") == "work"
+        and s.get("start_utc")
+        and (not vehicle or s.get("vehicle_id") == vehicle)
+    ]
+    if not candidates:
+        return None
+    candidates.sort(key=lambda s: abs((entry - _dt(s["start_utc"])).total_seconds()))
+    nearest = candidates[0]
+    if abs((entry - _dt(nearest["start_utc"])).total_seconds()) <= window_s:
+        return nearest
+    return None
+
+
 def compare_plan(matched, snapshot_store, *, profile=None):
     """Build stable event JSON from matcher output and an immutable snapshot.
 
@@ -127,6 +153,18 @@ def compare_plan(matched, snapshot_store, *, profile=None):
             }
             if p.get("edge_id") in active_work_edges:
                 # Повторный проезд по ребру, чьи назначения уже закрыты.
+                used_step = next(
+                    (
+                        s
+                        for s in active_steps
+                        if s.get("type") == "work"
+                        and p.get("edge_id") in s.get("edge_ids", [])
+                        and (active_id, s.get("step_id")) in used
+                        and (not p.get("vehicle_id") or s.get("vehicle_id") == p.get("vehicle_id"))
+                    ),
+                    None,
+                )
+                planned_edge_id = (used_step.get("edge_ids") or [None])[0] if used_step else None
                 events.append(
                     _event(
                         "extra_pass",
@@ -134,6 +172,7 @@ def compare_plan(matched, snapshot_store, *, profile=None):
                         None,
                         consequence={
                             "edge_id": p.get("edge_id"),
+                            "planned_edge_id": planned_edge_id,
                             "reason": "assignment_already_used",
                         },
                     )
@@ -142,8 +181,20 @@ def compare_plan(matched, snapshot_store, *, profile=None):
                     extra_latest += 1
                     extra_km += _edge_length(edge_by_id, p.get("edge_id"))
             else:
+                planned = _nearest_planned_step(active_steps, p)
+                planned_edge_id = (planned.get("edge_ids") or [None])[0] if planned else None
                 events.append(
-                    _event("deviation", p, None, consequence={"edge_id": p.get("edge_id")})
+                    _event(
+                        "deviation",
+                        p,
+                        None,
+                        consequence={
+                            "edge_id": p.get("edge_id"),
+                            "planned_edge_id": planned_edge_id,
+                            "planned_step_id": planned.get("step_id") if planned else None,
+                            "reason": "route_deviation",
+                        },
+                    )
                 )
     # Missing is only safe when all fragments covering the planned interval
     # are present.

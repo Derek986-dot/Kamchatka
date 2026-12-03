@@ -638,7 +638,7 @@ def generate_gps(
     equipment_signal,
     tracker_of,
 ):
-    """Точки по фактическим таймлайнам. Формат CSV — GPS_CSV.md (№2)."""
+    """Точки по фактическим таймлайнам. Формат CSV — docs/gps-csv.md (№2)."""
     rows = []
     seq = 0
     for vid in sorted(legs_by_vehicle):

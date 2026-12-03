@@ -135,6 +135,8 @@ class HgsDistrictConfig(BaseModel):
     plow_spec: PlowSpec = Field(default_factory=PlowSpec)
     loader_spec: LoaderSpec = Field(default_factory=LoaderSpec)
     truck_spec: TruckSpec = Field(default_factory=TruckSpec)
+    # Активная (approved) политика рёбер; кандидат сюда не попадает.
+    edge_policy: dict | None = None
 
     @field_validator("core_radius_steps_km")
     @classmethod
@@ -386,6 +388,8 @@ def build_district_plan(graph: dict, config: HgsDistrictConfig) -> tuple[dict, d
         "required": {"edges": required},
     }
     data, diagnostics = build_shiftplan_input(sub, scenario, snow_cm=config.snow_cm)
+    if config.edge_policy:
+        data.setdefault("meta", {})["edge_policy"] = config.edge_policy
     plan = build_plan(
         Problem(data),
         engine="hgs",

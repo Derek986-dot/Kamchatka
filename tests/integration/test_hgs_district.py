@@ -27,7 +27,7 @@ def _require_hgs_binary():
     try:
         resolve_hgs_binary()
     except HgsBinaryNotFoundError:
-        pytest.skip("бинарник HGS не собран (см. native/hgs/README.md)")
+        pytest.skip("бинарник HGS не собран (см. docs/algorithms/hgs.md)")
 
 
 def _contractor(contractor_id: str = "mup") -> dict:

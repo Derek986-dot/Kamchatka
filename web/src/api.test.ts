@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, buildDemoPlan, engineOptions, fetchGraphBbox, fetchHealth, TIMEOUTS } from "./api";
+import {
+  ApiError,
+  buildDemoPlan,
+  engineOptions,
+  fetchGraphBbox,
+  fetchHealth,
+  previewAnalyticsPolicy,
+  TIMEOUTS,
+} from "./api";
 
 /**
  * Регрессия: без таймаута зависший backend оставлял интерфейс навсегда
@@ -100,5 +108,77 @@ describe("api happy path", () => {
     const error = await buildDemoPlan({ contractor_id: "mup" }).catch((value: unknown) => value);
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).requestId).toBe("req-42");
+  });
+});
+
+describe("previewAnalyticsPolicy", () => {
+  it("serializes reviews and returns the preview", async () => {
+    let captured: { url: string; body: unknown; method?: string } | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        captured = {
+          url,
+          method: init.method,
+          body: init.body ? JSON.parse(String(init.body)) : null,
+        };
+        return jsonResponse({
+          ok: true,
+          policy: { version: "EP-1", status: "candidate", edges: {} },
+          edges: [],
+          examples: [],
+          explanation: [],
+        });
+      }),
+    );
+    const result = await previewAnalyticsPolicy({
+      reviews: [
+        {
+          event_type: "deviation",
+          planned_edge_id: "101>102",
+          actual_edge_id: "101>103",
+          reason: "wrong_street",
+        },
+      ],
+      min_support: 1,
+    });
+    expect(result.policy).toMatchObject({ version: "EP-1" });
+    expect(captured).toMatchObject({
+      url: "/api/analytics/policy/preview",
+      method: "POST",
+      body: {
+        min_support: 1,
+        reviews: [
+          { event_type: "deviation", planned_edge_id: "101>102", actual_edge_id: "101>103" },
+        ],
+      },
+    });
+  });
+
+  it("surfaces backend validation errors", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(
+          { ok: false, error: { code: "invalid_request", message: "неизвестная причина: 'x'" } },
+          400,
+        ),
+      ),
+    );
+    await expect(previewAnalyticsPolicy({ reviews: [] })).rejects.toThrow(/неизвестная причина/);
+  });
+
+  it("rejects when the backend returns no policy", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ ok: true })));
+    await expect(previewAnalyticsPolicy({ reviews: [] })).rejects.toThrow(/не вернул политику/);
+  });
+
+  it("reports a readable error when preview does not answer", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(hangingFetch));
+    const pending = previewAnalyticsPolicy({ reviews: [] });
+    const assertion = expect(pending).rejects.toThrow(/не ответил/);
+    await vi.advanceTimersByTimeAsync(TIMEOUTS.preview + 10);
+    await assertion;
   });
 });

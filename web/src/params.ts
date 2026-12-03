@@ -1,4 +1,4 @@
-import type { LonLatBbox } from "./api";
+import type { EdgePolicy, LonLatBbox } from "./api";
 
 export interface PlannerBuildParams {
   contractorId: string;
@@ -43,4 +43,6 @@ export interface ShiftHistoryEntry {
   savedAt: number;
   contractorName: string | null;
   params: PlannerBuildParams;
+  /** Утверждённая политика рёбер на момент смены (WP3 §3.4). */
+  edgePolicy?: EdgePolicy | null;
 }

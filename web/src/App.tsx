@@ -6,10 +6,12 @@ import {
   fetchContractors,
   fetchHealth,
   type Contractor,
+  type EdgePolicy,
   type GpsPoint,
   type Health,
   type PlanDump,
   type PlanLoadPoint,
+  type PolicyReview,
 } from "./api";
 import {
   KIND_LABEL,
@@ -28,6 +30,7 @@ import {
 } from "./demo";
 import { downloadText, openRouteSheet, planFileName, planToCsv, planToGeoJson, protocolToCsv, routeSheetHtml } from "./export";
 import { paramsSignature, type PlannerBuildParams, type ShiftHistoryEntry } from "./params";
+import { approvePolicy, policyEdgeCount, reviewsToDeviations } from "./policy";
 import { MapView } from "./components/MapView";
 import { KpiBar } from "./components/KpiBar";
 import { Timeline } from "./components/Timeline";
@@ -38,6 +41,7 @@ type Tab = "planner" | "analytics";
 
 const STORAGE_KEY = "snegoplan:last-shift:v1";
 const STORAGE_HISTORY = "snegoplan:shift-history:v1";
+const STORAGE_POLICY = "snegoplan.edgePolicy";
 const DEFAULT_SHIFT_START = "2026-11-24T08:00";
 
 function deviationKey(deviation: Deviation): string {
@@ -101,6 +105,8 @@ export function App() {
   const [storageError, setStorageError] = useState<string | null>(null);
   const [history, setHistory] = useState<ShiftHistoryEntry[]>([]);
   const [closedAt, setClosedAt] = useState<number | null>(null);
+  /** Утверждённая политика рёбер, применённая к следующему плану (WP3). */
+  const [edgePolicy, setEdgePolicy] = useState<EdgePolicy | null>(null);
 
   const vehicle = vehicles.find((item) => item.id === selectedVehicle);
   const segment = vehicle ? segmentAt(vehicle, time) : null;
@@ -205,6 +211,33 @@ export function App() {
     }
   }, []);
 
+  // Restore the approved edge policy (a separate key from the shift).
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_POLICY);
+      if (!raw) return;
+      const stored = JSON.parse(raw) as EdgePolicy | null;
+      if (stored && stored.status === "approved" && stored.version && stored.edges) {
+        setEdgePolicy(stored);
+      }
+    } catch {
+      // A broken policy should never block the app.
+    }
+  }, []);
+
+  // Persist only an approved policy; a candidate must never reach the planner.
+  useEffect(() => {
+    try {
+      if (edgePolicy && edgePolicy.status === "approved") {
+        window.localStorage.setItem(STORAGE_POLICY, JSON.stringify(edgePolicy));
+      } else {
+        window.localStorage.removeItem(STORAGE_POLICY);
+      }
+    } catch {
+      // Quota/private-mode failures are not fatal.
+    }
+  }, [edgePolicy]);
+
   useEffect(() => {
     if (!builtSignature || !builtParams) return;
     if (contractorName?.startsWith("Excel")) return;
@@ -214,6 +247,7 @@ export function App() {
         savedAt: Date.now(),
         contractorName,
         params: builtParams,
+        edgePolicy: edgePolicy && edgePolicy.status === "approved" ? edgePolicy : null,
       };
       const next = [entry, ...previous.filter((item) => item.id !== builtSignature)].slice(0, 6);
       try {
@@ -224,7 +258,7 @@ export function App() {
       return next;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [builtSignature]);
+  }, [builtSignature, edgePolicy]);
 
   // Persist the current shift; a refresh returns the dispatcher to work.
   useEffect(() => {
@@ -284,6 +318,7 @@ export function App() {
     params: PlannerBuildParams,
     signature: string,
     signal?: AbortSignal,
+    policyOverride?: EdgePolicy | null,
   ): Promise<string> => {    // Keep the morning GPS review alive across a recalculation.
     const previousGps = gps;
     const previousSource = gpsSource;
@@ -316,6 +351,7 @@ export function App() {
     setSavedAt(null);
     setClosedAt(null);
 
+    const activePolicy = policyOverride !== undefined ? policyOverride : edgePolicy;
     const result = await buildDemoPlan(
       {
         contractor_id: params.contractorId,
@@ -323,6 +359,8 @@ export function App() {
         snow_cm: params.snow,
         engine: params.engine,
         shift_start: params.shiftStart,
+        edge_policy:
+          activePolicy && activePolicy.status === "approved" ? activePolicy : undefined,
       },
       signal,
     );
@@ -510,6 +548,30 @@ export function App() {
     setToast("Разбор смены закрыт — протокол сформирован.");
   };
 
+  const handleApplyPolicy = (policy: EdgePolicy) => {
+    const approved = approvePolicy(policy);
+    setEdgePolicy(approved);
+    const count = policyEdgeCount(approved);
+    setToast(
+      `Политика рёбер применена: ${count} ${plural(count, ["ребро", "ребра", "рёбер"])}`,
+    );
+  };
+
+  const resetEdgePolicy = () => {
+    setEdgePolicy(null);
+    setToast("Политика рёбер сброшена");
+  };
+
+  const loadExample = (reviews: PolicyReview[]) => {
+    const exampleDeviations = reviewsToDeviations(reviews);
+    setDeviations(exampleDeviations);
+    setSelectedDeviationId(exampleDeviations[0]?.id ?? null);
+    setClosedAt(null);
+    setToast(
+      `Пример загружен: ${exampleDeviations.length} ${plural(exampleDeviations.length, ["отклонение", "отклонения", "отклонений"])}`,
+    );
+  };
+
   const reopenShift = () => {
     setClosedAt(null);
     setToast("Разбор смены открыт заново.");
@@ -591,7 +653,9 @@ export function App() {
 
   const restoreHistory = (entry: ShiftHistoryEntry) => {
     setToast("Открываю смену из истории…");
-    void handleBuild(entry.params, paramsSignature(entry.params))
+    const restoredPolicy = entry.edgePolicy ?? null;
+    setEdgePolicy(restoredPolicy);
+    void handleBuild(entry.params, paramsSignature(entry.params), undefined, restoredPolicy)
       .then(() => {
         setToast(
           `Смена из истории открыта: ${entry.contractorName ?? "—"} · ${fmtDateTime(
@@ -723,6 +787,8 @@ export function App() {
               history={history}
               onRestoreHistory={restoreHistory}
               onDeleteHistory={deleteHistory}
+              edgePolicy={edgePolicy}
+              onResetPolicy={resetEdgePolicy}
             />
           ) : analyticsUnavailable ? (
             <div className="panel-content">
@@ -753,6 +819,9 @@ export function App() {
               onCloseShift={closeShift}
               onReopenShift={reopenShift}
               onExportProtocol={exportProtocol}
+              edgePolicy={edgePolicy}
+              onApplyPolicy={handleApplyPolicy}
+              onLoadExample={loadExample}
             />
           )}
         </aside>

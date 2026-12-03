@@ -16,7 +16,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from shiftplan import __version__
 from shiftplan.api import health
 from shiftplan.api.errors import ApiError, install_error_handlers
-from shiftplan.api.routers import catalog, maps, plans
+from shiftplan.api.routers import analytics, catalog, maps, plans
 from shiftplan.api.security import WRITE_METHODS, is_local_origin
 from shiftplan.core.config import WEB_DIST_DIR, Settings
 
@@ -261,6 +261,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     install_error_handlers(app)
     app.include_router(health.router)
+    app.include_router(analytics.router)
     app.include_router(catalog.router)
     app.include_router(maps.router)
     app.include_router(plans.router)

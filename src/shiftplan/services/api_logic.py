@@ -19,6 +19,7 @@ import urllib.request
 from urllib.parse import unquote
 
 from shiftplan.domain.model import Problem
+from shiftplan.domain.policy import PolicyError, is_active, validate_policy
 from shiftplan.engines.hgs_cpp import (
     HgsBinaryNotFoundError,
     HgsError,
@@ -403,11 +404,20 @@ def _plan_from_payload(payload, default_engine=DEFAULT_ENGINE):
     if engine == "hgs" and not hgs["available"]:
         raise ApiError(
             422,
-            "HGS не собран. Соберите native/hgs (см. native/hgs/README.md) "
+            "HGS не собран. Соберите native/hgs (см. docs/algorithms/hgs.md) "
             "или используйте engine=swgi.",
             {"hgs": hgs},
         )
     hgs_path = _hgs_binary_option(options.get("hgs"))
+    edge_policy = payload.get("edge_policy")
+    if edge_policy is not None:
+        if not isinstance(edge_policy, dict):
+            raise ApiError(400, "edge_policy должен быть объектом")
+        try:
+            validate_policy(edge_policy)
+        except PolicyError as error:
+            raise ApiError(400, f"невалидная edge_policy: {error}") from None
+        data.setdefault("meta", {})["edge_policy"] = edge_policy
     try:
         problem = Problem(data)
     except (KeyError, TypeError, ValueError) as e:
@@ -475,6 +485,19 @@ def _build_demo_plan(payload):
     if engine not in ENGINES:
         raise ApiError(400, f"engine должен быть одним из {list(ENGINES)}")
 
+    raw_policy = payload.get("edge_policy")
+    if raw_policy is not None:
+        if not isinstance(raw_policy, dict):
+            raise ApiError(400, "edge_policy должен быть объектом")
+        try:
+            validate_policy(raw_policy)
+        except PolicyError as error:
+            raise ApiError(400, f"невалидная edge_policy: {error}") from None
+    # Кандидат не влияет на план: активна только approved-политика.
+    active_policy = raw_policy if is_active(raw_policy) else None
+    policy_applied = active_policy is not None
+    policy_version = active_policy.get("version") if active_policy else None
+
     raw_bbox = payload.get("bbox") or contractor.get("district")
     try:
         bbox = [float(value) for value in raw_bbox]
@@ -515,7 +538,7 @@ def _build_demo_plan(payload):
         if not hgs["available"]:
             raise ApiError(
                 422,
-                "HGS не собран. Соберите native/hgs (см. native/hgs/README.md) "
+                "HGS не собран. Соберите native/hgs (см. docs/algorithms/hgs.md) "
                 "или используйте engine=swgi.",
                 {"hgs": hgs},
             )
@@ -535,8 +558,12 @@ def _build_demo_plan(payload):
                 district=tuple(bbox),
                 snow_cm=snow_cm,
                 shift_start=payload.get("shift_start"),
+                edge_policy=active_policy,
             )
-            return build_district_demo(graph, contractor, config=config, payload=payload)
+            result = build_district_demo(graph, contractor, config=config, payload=payload)
+            result["edge_policy_applied"] = policy_applied
+            result["edge_policy_version"] = policy_version
+            return result
         except UnsupportedParameterError as error:
             raise ApiError(400, str(error)) from None
         except ValueError as error:
@@ -551,8 +578,11 @@ def _build_demo_plan(payload):
             ways_per_plow,
             bbox=bbox,
             snow_cm=snow_cm,
+            edge_policy=active_policy,
         )
-        analytics = generator.build_analytics(generator.Router(graph), plan["vehicles"])
+        analytics = generator.build_analytics(
+            generator.Router(graph, active_policy), plan["vehicles"]
+        )
     except SystemExit as error:
         raise ApiError(422, str(error)) from None
     except (KeyError, ValueError) as error:
@@ -565,4 +595,6 @@ def _build_demo_plan(payload):
         "bbox": bbox,
         "plan": plan,
         "analytics": analytics,
+        "edge_policy_applied": policy_applied,
+        "edge_policy_version": policy_version,
     }

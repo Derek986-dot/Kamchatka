@@ -2,7 +2,6 @@
 
 Пакетный импорт GPS-точек смены в SQLite. Реализация —
 `src/shiftplan/analytics/gps.py`, CLI — `src/shiftplan/analytics/cli.py`.
-Исходное описание формата лежит в `src/shiftplan/analytics/GPS_CSV.md`.
 
 ## 1. Файл точек
 
