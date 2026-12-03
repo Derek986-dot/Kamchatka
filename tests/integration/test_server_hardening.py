@@ -24,7 +24,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from shiftplan.api.app import create_app
-from shiftplan.core.config import Settings
+from shiftplan.core.config import WEB_DIST_DIR, Settings
 from shiftplan.engines.hgs_cpp import HgsBinaryNotFoundError, resolve_hgs_binary
 
 EVIL = "https://evil.example"
@@ -147,6 +147,10 @@ def test_hgs_option_outside_repo_is_rejected(client: TestClient) -> None:
 
 
 # ----------------------------------------------------------- HTTP methods
+@pytest.mark.skipif(
+    not (WEB_DIST_DIR / "index.html").is_file(),
+    reason="web/dist не собран: проверка статики требует сборки SPA",
+)
 def test_head_static_has_no_body(client: TestClient) -> None:
     response = client.head("/")
     assert response.status_code == 200

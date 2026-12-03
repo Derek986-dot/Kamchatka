@@ -31,6 +31,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: web-install
+        working-directory: web
+        run: npm ci
+
+      - name: web-build
+        working-directory: web
+        # Собираем SPA до тестов: сервер отдаёт статику, если web/dist существует.
+        run: npm run build
 
       - name: check
         run: uv run poe check
