@@ -233,4 +233,22 @@ describe("attachPlanGeometry", () => {
     expect(attached).toBe(input);
     expect(attached.geometry).toEqual([]);
   });
+
+  it("matches street names by word boundaries, not substrings", () => {
+    const plow = (id: string, street: string, geometry: [number, number][]): Vehicle => ({
+      id,
+      class: "plow",
+      color: "#000",
+      timeline: [{ kind: "work", start_s: 0, end_s: 10, edge_id: id, street, geometry }],
+    });
+    const [attached] = attachPlanGeometry(
+      [deviation({ vehicle: "П-07", planned_street: "Морская", geometry: [] })],
+      [
+        plow("П-01", "Приморская улица", [[1, 1], [2, 2]]),
+        plow("П-02", "Морская улица", [[7, 7], [8, 8]]),
+      ],
+    );
+    // «Приморская» содержит «морская», но это другая улица: берём «Морскую».
+    expect(attached.geometry).toEqual([[7, 7], [8, 8]]);
+  });
 });

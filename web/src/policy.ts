@@ -142,6 +142,26 @@ export function reviewsToDeviations(reviews: PolicyReview[], startTime = 0): Dev
  * сначала по edge_id, потом по улице, потом по классу машины (С-* → самосвал,
  * П-* → плуг). Без плана геометрия остаётся пустой.
  */
+const normalizeStreet = (value: string | undefined): string =>
+  (value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * Совпадение по улице с учётом границ слов: пример хранит короткое имя
+ * («Морская»), а план — полное OSM-имя («Морская улица»). Простой includes
+ * дал бы ложное совпадение «Морская» ⊂ «Приморская улица».
+ */
+const streetMatches = (segmentStreet: string | undefined, planned: string | undefined): boolean => {
+  const street = normalizeStreet(segmentStreet);
+  const target = normalizeStreet(planned);
+  if (!street || !target) return false;
+  return (
+    street === target ||
+    street.startsWith(`${target} `) ||
+    street.endsWith(` ${target}`) ||
+    street.includes(` ${target} `)
+  );
+};
+
 export function attachPlanGeometry(deviations: Deviation[], vehicles: Vehicle[]): Deviation[] {
   const work = vehicles.flatMap((vehicle) =>
     vehicle.timeline
@@ -163,10 +183,7 @@ export function attachPlanGeometry(deviations: Deviation[], vehicles: Vehicle[])
     const match =
       work.find(({ segment }) => segment.edge_id && segment.edge_id === deviation.actual_edge_id) ??
       work.find(({ segment }) => segment.edge_id && segment.edge_id === deviation.planned_edge_id) ??
-      work.find(
-        ({ segment }) =>
-          deviation.planned_street && segment.street?.includes(deviation.planned_street),
-      ) ??
+      work.find(({ segment }) => streetMatches(segment.street, deviation.planned_street)) ??
       (vehicleClass ? work.find(({ vehicle }) => vehicle.class === vehicleClass) : undefined) ??
       work[0];
     if (!match) return deviation;
