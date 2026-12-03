@@ -542,8 +542,8 @@ def _build_demo_plan(payload):
                 "или используйте engine=swgi.",
                 {"hgs": hgs},
             )
-        # W4: компактное ядро (max_core_nodes) вместо legacy-версии, которая
-        # на полном ядре уходила в квадратичную симуляцию погрузки.
+        # W4: радиус-диск вокруг базы (растёт до набора улиц) вместо legacy-версии,
+        # которая на полном ядре уходила в квадратичную симуляцию погрузки.
         from shiftplan.services.hgs_district import (
             HgsDistrictConfig,
             UnsupportedParameterError,

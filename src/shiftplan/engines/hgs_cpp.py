@@ -206,8 +206,19 @@ def build_hgs_instance(problem, routers, tasks):
     и один обратный от финиша на плуг (_plow_reach_sets).
     """
     reach = {}
+    reach_cache = {}
     for plow in problem.plows:
-        reach[plow["id"]] = _plow_reach_sets(routers[plow["id"]], plow)
+        # Одинаковые по ширине и скорости плуги имеют одинаковые Router и,
+        # значит, одинаковые достижимости: считаем на класс, не на машину.
+        key = (
+            float(plow["width_m"]),
+            float(problem.empty_speed_ms(plow)),
+            str(plow["start_node"]),
+            str(plow["end_node"]),
+        )
+        if key not in reach_cache:
+            reach_cache[key] = _plow_reach_sets(routers[plow["id"]], plow)
+        reach[plow["id"]] = reach_cache[key]
 
     def can_serve(plow, edge):
         if not problem.fits(plow["width_m"], edge):
@@ -246,9 +257,17 @@ def build_hgs_instance(problem, routers, tasks):
     col_nodes |= {t.start_node for t in hgs_tasks}
     classes = {}
     matrix_nodes = None
+    matrix_cache = {}
     for plow in sorted(problem.plows, key=lambda p: p["id"]):
-        router = routers[plow["id"]]
-        nodes, matrix = compact_travel_matrix(router, row_nodes, col_nodes)
+        # Компактная матрица зависит только от проходимости (ширина) и холостой
+        # скорости, а не от id плуга. Для одинаковых машин переиспользуем
+        # готовую матрицу: иначе на 10 плугах один и тот же Dijkstra-набор
+        # считается 10 раз.
+        key = (float(plow["width_m"]), float(problem.empty_speed_ms(plow)))
+        if key not in matrix_cache:
+            router = routers[plow["id"]]
+            matrix_cache[key] = compact_travel_matrix(router, row_nodes, col_nodes)
+        nodes, matrix = matrix_cache[key]
         if matrix_nodes is None:
             matrix_nodes = nodes
         elif nodes != matrix_nodes:  # pragma: no cover - множества одинаковы

@@ -267,14 +267,53 @@ const STATE = `(() => {
   let routesLayer = false;
   let routesSource = -1;
   let routesQuery = -1;
+  let deviationsFeatures = -1;
+  let deviationsCoords = -1;
+  let deviationsHasSource = false;
+  // maplibre v6 stores setData() input as _data = {geojson} | {url},
+  // so unwrap .geojson before counting features.
+  const sourceData = (source) => {
+    if (!source) return null;
+    const raw = source._data || (source.serialize && source.serialize().data);
+    if (!raw) return null;
+    return raw.geojson || raw.data || raw;
+  };
+  const featureCount = (source, layer) => {
+    const data = sourceData(source);
+    if (data && Array.isArray(data.features)) return data.features.length;
+    try {
+      return map && layer ? map.querySourceFeatures(layer).length : 0;
+    } catch {
+      return 0;
+    }
+  };
   try {
     if (map) {
       routesLayer = Boolean(map.getLayer("routes-line"));
       const source = map.getSource("routes");
-      const data = source && (source._data || (source.serialize && source.serialize().data));
-      if (data && Array.isArray(data.features)) routesSource = data.features.length;
-      else if (source) routesSource = 0;
-      routesQuery = map.querySourceFeatures("routes").length;
+      routesSource = source ? featureCount(source, "routes") : -1;
+      try {
+        routesQuery = map.querySourceFeatures("routes").length;
+      } catch {
+        routesQuery = -1;
+      }
+      const devSource = map.getSource("deviations");
+      deviationsHasSource = Boolean(devSource);
+      if (devSource) {
+        const devData = sourceData(devSource);
+        if (devData && Array.isArray(devData.features)) {
+          deviationsFeatures = devData.features.length;
+          const geometry = deviationsFeatures > 0 ? devData.features[0].geometry : null;
+          deviationsCoords =
+            geometry && Array.isArray(geometry.coordinates) ? geometry.coordinates.length : 0;
+        } else {
+          const queried = map.querySourceFeatures("deviations");
+          deviationsFeatures = queried.length;
+          const geometry = deviationsFeatures > 0 ? queried[0].geometry : null;
+          deviationsCoords =
+            geometry && Array.isArray(geometry.coordinates) ? geometry.coordinates.length : 0;
+        }
+      }
     }
   } catch {
     routesSource = -1;
@@ -290,6 +329,9 @@ const STATE = `(() => {
     routesLayer,
     routesSource,
     routesQuery,
+    deviationsFeatures,
+    deviationsCoords,
+    deviationsHasSource,
     contractorCount: contractorSelect ? contractorSelect.options.length : 0,
     contractorNames: contractorSelect
       ? [...contractorSelect.options].map((option) => (option.textContent || "").trim())
@@ -310,6 +352,35 @@ const STATE = `(() => {
     })(),
     presets: all(".bbox-presets button").map((button) => (button.textContent || "").trim()),
     bboxValues: all(".bbox-cell input").map((input) => input.value),
+    mapBounds: (() => {
+      try {
+        if (!map) return null;
+        const bounds = map.getBounds();
+        return [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()];
+      } catch {
+        return null;
+      }
+    })(),
+    mapCenter: (() => {
+      try {
+        if (!map) return null;
+        const center = map.getCenter();
+        return [center.lng, center.lat];
+      } catch {
+        return null;
+      }
+    })(),
+    analyticsExamples: all(".policy-example").length,
+    analyticsNotice: $(".panel-message.info") ? ($(".panel-message.info").textContent || "").trim() : "",
+    deviationsTitle: (() => {
+      const span = all(".field-title").find((item) => (item.textContent || "").includes("Отклонения"));
+      return span ? (span.textContent || "").trim() : "";
+    })(),
+    savedCountText: (() => {
+      const el = all(".muted").find((item) => (item.textContent || "").includes("сохранённых отклонений"));
+      return el ? (el.textContent || "").trim() : "";
+    })(),
+    toastText: $(".toast") ? ($(".toast").textContent || "").trim() : "",
   });
 })()`;
 
@@ -601,6 +672,87 @@ async function waitForState(cdp, predicate, timeoutMs, label) {
         play.ok,
         play.state ? `playDisabled=${play.state.playDisabled}` : "no state",
       );
+    }
+
+    // 6. Switching the contractor re-focuses the map on that district
+    //    (жалоба «карта ООО Камчатка-Дорсервис не переезжает»).
+    const switched = await cdp.eval(`(() => {
+      const panel = document.querySelector(".panel-content");
+      const select = panel ? panel.querySelector("select") : null;
+      if (!select) return "";
+      const option = [...select.options].find((item) => (item.textContent || "").includes("Дорсервис"));
+      if (!option) return "";
+      select.value = option.value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      return option.value;
+    })()`);
+    check("contractor switch is selectable", typeof switched === "string" && switched.length > 0, String(switched));
+    if (typeof switched === "string" && switched.length > 0) {
+      const focused = await waitForState(
+        cdp,
+        (state) =>
+          Array.isArray(state.mapCenter) &&
+          Math.abs(state.mapCenter[0] - 158.61) < 0.04 &&
+          Math.abs(state.mapCenter[1] - 53.12) < 0.04,
+        8000,
+        "contractor focus",
+      );
+      check(
+        "contractor switch focuses map on its district",
+        focused.ok,
+        focused.state && focused.state.mapCenter
+          ? focused.state.mapCenter.map((v) => v.toFixed(3)).join(",")
+          : "no state",
+      );
+    }
+
+    // 7. Analytics tab exposes the three built-in scenarios (incl. truck detour).
+    const opened = await cdp.eval(`(() => {
+      const button = [...document.querySelectorAll("button")].find(
+        (item) => (item.textContent || "").trim() === "Аналитика",
+      );
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`);
+    check("analytics tab opens", opened === true, String(opened));
+    if (opened === true) {
+      const examples = await waitForState(
+        cdp,
+        (state) => state.analyticsExamples >= 3,
+        8000,
+        "analytics examples",
+      );
+      check(
+        "analytics shows 3 example scenarios",
+        examples.ok,
+        examples.state ? `examples=${examples.state.analyticsExamples}` : "no state",
+      );
+
+      const exampleClicked = await cdp.eval(`(() => {
+        const button = [...document.querySelectorAll("button")].find((item) =>
+          (item.textContent || "").includes("Загрузить пример"),
+        );
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`);
+      check("analytics example load button", exampleClicked === true, String(exampleClicked));
+      if (exampleClicked === true) {
+        const visible = await waitForState(
+          cdp,
+          (state) => state.deviationsFeatures > 0 && state.deviationsCoords >= 2,
+          8000,
+          "example on map",
+        );
+        check(
+          "loaded example is visible on the map",
+          visible.ok,
+          visible.state
+            ? `features=${visible.state.deviationsFeatures} coords=${visible.state.deviationsCoords} title=${visible.state.deviationsTitle} saved=${visible.state.savedCountText} toast=${visible.state.toastText}`
+            : "no state",
+        );
+      }
     }
   } catch (error) {
     failures.push("fatal: " + (error && error.stack ? error.stack.split("\n")[0] : String(error)));

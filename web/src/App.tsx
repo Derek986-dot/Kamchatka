@@ -37,7 +37,7 @@ import {
 } from "./demo";
 import { downloadText, openRouteSheet, planFileName, planToCsv, planToGeoJson, protocolToCsv, routeSheetHtml } from "./export";
 import { paramsSignature, type PlannerBuildParams, type ShiftHistoryEntry } from "./params";
-import { approvePolicy, policyEdgeCount, reviewsToDeviations } from "./policy";
+import { approvePolicy, attachPlanGeometry, policyEdgeCount, reviewsToDeviations } from "./policy";
 import { MapView } from "./components/MapView";
 import { KpiBar } from "./components/KpiBar";
 import { Timeline } from "./components/Timeline";
@@ -116,6 +116,8 @@ export function App() {
   const [edgePolicy, setEdgePolicy] = useState<EdgePolicy | null>(null);
   /** Высота таймлайна: её меняет разделитель между картой и лентами. */
   const [timelineHeight, setTimelineHeight] = useState(320);
+  /** Район выбранного подрядчика — карта переезжает при смене подрядчика. */
+  const [focusBbox, setFocusBbox] = useState<string[] | null>(null);
   const splitDrag = useRef<{ startY: number; startHeight: number } | null>(null);
 
   const clampTimeline = (height: number) => {
@@ -605,7 +607,7 @@ export function App() {
   };
 
   const loadExample = (reviews: PolicyReview[]) => {
-    const exampleDeviations = reviewsToDeviations(reviews);
+    const exampleDeviations = attachPlanGeometry(reviewsToDeviations(reviews), vehicles);
     setDeviations(exampleDeviations);
     setSelectedDeviationId(exampleDeviations[0]?.id ?? null);
     setClosedAt(null);
@@ -831,6 +833,7 @@ export function App() {
               onDeleteHistory={deleteHistory}
               edgePolicy={edgePolicy}
               onResetPolicy={resetEdgePolicy}
+              onFocusDistrict={setFocusBbox}
             />
           ) : (
             <AnalyticsPanel
@@ -876,6 +879,7 @@ export function App() {
             depot={depot}
             loadPoints={loadPoints}
             gps={gps}
+            focusBbox={focusBbox}
             onSelectVehicle={(id) => setSelectedVehicle(id)}
             onSelectDeviation={selectDeviation}
           >

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { Deviation } from "./demo";
+import type { Deviation, Vehicle } from "./demo";
 import type { EdgePolicy, PolicyPreview } from "./api";
 import { ANALYTICS_EXAMPLES } from "./analyticsExamples";
 import {
   approvePolicy,
+  attachPlanGeometry,
   changeDirection,
   deviationsToReviews,
   formatDelta,
@@ -194,5 +195,42 @@ describe("analytics examples", () => {
       reason: "wrong_street",
       vehicle_id: "С-01",
     });
+  });
+});
+
+describe("attachPlanGeometry", () => {
+  const vehicle: Vehicle = {
+    id: "С-09",
+    class: "truck",
+    color: "#000",
+    timeline: [
+      { kind: "travel", start_s: 0, end_s: 10, geometry: [[0, 0], [1, 1]] },
+      { kind: "work", start_s: 10, end_s: 20, edge_id: "E-1", street: "Омская", geometry: [[2, 2], [3, 3]] },
+      { kind: "work", start_s: 20, end_s: 30, edge_id: "E-2", street: "Мишенная", geometry: [[4, 4], [5, 5]] },
+    ],
+  };
+
+  it("borrows geometry of the matching plan edge", () => {
+    const [attached] = attachPlanGeometry(
+      [deviation({ planned_edge_id: "E-2", geometry: [] })],
+      [vehicle],
+    );
+    expect(attached.geometry).toEqual([[4, 4], [5, 5]]);
+    expect(attached.edge_id).toBe("E-2");
+  });
+
+  it("falls back to the first work segment of the same vehicle class", () => {
+    const [attached] = attachPlanGeometry(
+      [deviation({ vehicle: "С-01", planned_street: "Ленинская", geometry: [] })],
+      [vehicle],
+    );
+    expect(attached.geometry).toEqual([[2, 2], [3, 3]]);
+  });
+
+  it("leaves deviations untouched without a plan", () => {
+    const input = deviation({ geometry: [] });
+    const [attached] = attachPlanGeometry([input], []);
+    expect(attached).toBe(input);
+    expect(attached.geometry).toEqual([]);
   });
 });

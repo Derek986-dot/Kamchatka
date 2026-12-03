@@ -1,4 +1,4 @@
-import type { Deviation } from "./demo";
+import type { Deviation, Vehicle } from "./demo";
 import type { EdgePolicy, PolicyPreview, PolicyReview } from "./api";
 import { reasonLabel } from "./reasons";
 
@@ -132,6 +132,48 @@ export function reviewsToDeviations(reviews: PolicyReview[], startTime = 0): Dev
       time_s: startTime,
       comment: review.comment,
       status: "saved" as const,
+    };
+  });
+}
+
+/**
+ * Примеры содержат синтетические ребра (101>102) без геометрии, поэтому
+ * невидимы на карте. Подставить геометрию реального участка текущего плана:
+ * сначала по edge_id, потом по улице, потом по классу машины (С-* → самосвал,
+ * П-* → плуг). Без плана геометрия остаётся пустой.
+ */
+export function attachPlanGeometry(deviations: Deviation[], vehicles: Vehicle[]): Deviation[] {
+  const work = vehicles.flatMap((vehicle) =>
+    vehicle.timeline
+      .filter((segment) => segment.kind === "work" && segment.geometry.length >= 2)
+      .map((segment) => ({ vehicle, segment })),
+  );
+  if (!work.length) return deviations;
+
+  const classOf = (id: string | undefined): string | null => {
+    const prefix = (id ?? "").trim().charAt(0);
+    if (prefix === "С") return "truck";
+    if (prefix === "П") return "plow";
+    return null;
+  };
+
+  return deviations.map((deviation) => {
+    if (deviation.geometry.length >= 2) return deviation;
+    const vehicleClass = classOf(deviation.vehicle);
+    const match =
+      work.find(({ segment }) => segment.edge_id && segment.edge_id === deviation.actual_edge_id) ??
+      work.find(({ segment }) => segment.edge_id && segment.edge_id === deviation.planned_edge_id) ??
+      work.find(
+        ({ segment }) =>
+          deviation.planned_street && segment.street?.includes(deviation.planned_street),
+      ) ??
+      (vehicleClass ? work.find(({ vehicle }) => vehicle.class === vehicleClass) : undefined) ??
+      work[0];
+    if (!match) return deviation;
+    return {
+      ...deviation,
+      geometry: match.segment.geometry,
+      edge_id: match.segment.edge_id ?? deviation.edge_id,
     };
   });
 }

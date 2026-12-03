@@ -11,6 +11,7 @@ import heapq
 class Router:
     def __init__(self, problem, vehicle_width_m, speed_ms):
         self.problem = problem
+        self.width = vehicle_width_m
         self.speed = speed_ms
         self.adj = {}
         for e in problem.passable_edges(vehicle_width_m):

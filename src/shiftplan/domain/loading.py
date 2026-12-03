@@ -12,6 +12,51 @@
 EPS = 1e-9
 
 
+class _TravelCache:
+    """Кэш времён/путей на время симуляции погрузки.
+
+    Граф неизменён, а событийный цикл перебирает одни и те же пары src->dst
+    сотни тысяч раз. Два уровня:
+
+    * ``time(router, src, dst)`` — время плеча без пути. Считается одним
+      ``Router.one_to_many`` на ПАРУ (класс машины, src): одна строка покрывает
+      все валы сразу. Класс — (ширина, скорость): у машин одного класса
+      одинаковый adjacency и одинаковые времена, поэтому строки переиспользуются
+      между всеми погрузчиками/самосвалами.
+    * ``travel_path(router, src, dst)`` — полное плечо (время, путь, рёбра);
+      нужен только для выбранных событий (несколько штук на рейс), не для
+      перебора всех кандидатов.
+
+    ``Router.travel_path`` всегда возвращает кортеж (для недостижимого плеча —
+    из трёх ``None``), поэтому ``dict.get`` без записи и означает промах.
+    """
+
+    def __init__(self, targets=None):
+        self._targets = frozenset(targets) if targets is not None else None
+        self._paths: dict[tuple[int, object, object], tuple] = {}
+        self._rows: dict[tuple[float, float, object], dict] = {}
+
+    def travel_path(self, router, src, dst) -> tuple:
+        key = (id(router), src, dst)
+        result = self._paths.get(key)
+        if result is None:
+            result = router.travel_path(src, dst)
+            self._paths[key] = result
+        return result
+
+    def time(self, router, src, dst):
+        if src == dst:
+            return 0.0
+        if self._targets is None:
+            return self.travel_path(router, src, dst)[0]
+        key = (router.width, router.speed, src)
+        row = self._rows.get(key)
+        if row is None:
+            row = router.one_to_many(src, self._targets)
+            self._rows[key] = row
+        return row.get(dst)
+
+
 def make_windrows(problem, plow_result):
     """Список валов из завершённых проходов плугов."""
     windrows = []
@@ -61,6 +106,7 @@ def _simulate_loading_single(problem, routers, windrows):
         raise ValueError("во входе нет погрузчиков: нужен хотя бы один (vehicles.loaders[0])")
     loader = problem.loaders[0]
     lrouter = routers[loader["id"]]
+    cache = _TravelCache()
     bucket = float(loader.get("bucket_m3", 0))
     cycle = float(loader.get("cycle_s", 0))
     if bucket <= 0 or cycle <= 0:
@@ -106,7 +152,7 @@ def _simulate_loading_single(problem, routers, windrows):
             continue
         if loader_avail >= shift_end - EPS:
             break  # смена погрузчика закончилась: остальное уйдёт в остатки
-        travel, path, edge_ids = lrouter.travel_path(loader_node, w["node"])
+        travel, path, edge_ids = cache.travel_path(lrouter, loader_node, w["node"])
         if travel is None:
             w["leftover_reason"] = "погрузчик не достигает вала"
             continue
@@ -146,7 +192,7 @@ def _simulate_loading_single(problem, routers, windrows):
                 truck_end = float(tr["shift_end"])
                 if truck_end <= EPS or tr["avail_s"] >= truck_end - EPS:
                     continue
-                tt, tpath, tedge_ids = tr["router"].travel_path(tr["node"], w["node"])
+                tt, tpath, tedge_ids = cache.travel_path(tr["router"], tr["node"], w["node"])
                 if tt is None:
                     continue
                 arrive_tr = tr["avail_s"] + tt
@@ -154,7 +200,7 @@ def _simulate_loading_single(problem, routers, windrows):
                 start = max(loader_avail, arrive_tr)
                 if start >= shift_end - EPS or start >= truck_end - EPS:
                     continue
-                td, dpath, dedge_ids = tr["router"].travel_path(w["node"], dump_node)
+                td, dpath, dedge_ids = cache.travel_path(tr["router"], w["node"], dump_node)
                 if td is None:
                     # Полигон недостижим для этой машины: нулевой перегон
                     # «вывозил» снег телепортом и освобождал самосвал раньше.
@@ -269,7 +315,7 @@ def _simulate_loading_single(problem, routers, windrows):
             tr["node"] = dump_node
 
     # возврат погрузчика на базу (для таймлайна)
-    back, bpath, bedge_ids = lrouter.travel_path(loader_node, loader["base_node"])
+    back, bpath, bedge_ids = cache.travel_path(lrouter, loader_node, loader["base_node"])
     if back is not None and back > EPS:
         loader_tl.append(
             {
@@ -314,6 +360,14 @@ def _simulate_loading_multi(problem, routers, windrows):
     dump_node = problem.dump["node"]
     unload_s = float(problem.dump["unload_s"])
     fallback_shift_end = max(float(l["shift_end_s"]) for l in problem.loaders)
+    # Узлы, которые встречаются как src/dst плеч погрузки: все валы, полигон,
+    # базы погрузчиков и старты самосвалов. По ним заранее кэшируются строки
+    # one_to_many (по классу машины), а не Dijkstra на каждую пару.
+    targets = {w["node"] for w in windrows}
+    targets.add(dump_node)
+    targets.update(ld["base_node"] for ld in problem.loaders)
+    targets.update(tr["start_node"] for tr in problem.trucks)
+    cache = _TravelCache(targets)
 
     for w in windrows:
         w["remaining_m3"] = w["volume_m3"]
@@ -368,33 +422,44 @@ def _simulate_loading_multi(problem, routers, windrows):
 
     def best_event():
         best = None
-        for ld in loaders:
-            if ld["free_at"] >= ld["shift_end"] - EPS:
+        for w in windrows:
+            if w["remaining_m3"] <= EPS:
                 continue
-            for w in windrows:
-                if w["remaining_m3"] <= EPS:
+            w_node = w["node"]
+            w_ready = w["ready_s"]
+            remaining = w["remaining_m3"]
+            # Времена плеч самосвалов зависят только от (класс, узел->вал),
+            # не от погрузчика: строки one_to_many переиспользуются на все
+            # погрузчики. Пути берём только для выбранного события.
+            truck_legs = []
+            for tr in trucks:
+                if tr["avail_s"] >= tr["shift_end"] - EPS:
                     continue
-                ltravel, lpath, ledge_ids = ld["router"].travel_path(ld["node"], w["node"])
+                ttravel = cache.time(tr["router"], tr["node"], w_node)
+                if ttravel is None:
+                    continue
+                dtravel = cache.time(tr["router"], w_node, dump_node)
+                if dtravel is None:
+                    continue
+                truck_legs.append((tr, ttravel, dtravel))
+            if not truck_legs:
+                continue
+            for ld in loaders:
+                if ld["free_at"] >= ld["shift_end"] - EPS:
+                    continue
+                ltravel = cache.time(ld["router"], ld["node"], w_node)
                 if ltravel is None:
                     continue
                 arrive_l = ld["free_at"] + ltravel
-                ready = max(arrive_l, w["ready_s"])
+                ready = arrive_l if arrive_l > w_ready else w_ready
                 if ready >= ld["shift_end"] - EPS:
                     continue
-                for tr in trucks:
-                    if tr["avail_s"] >= tr["shift_end"] - EPS:
-                        continue
-                    ttravel, tpath, tedge_ids = tr["router"].travel_path(tr["node"], w["node"])
-                    if ttravel is None:
-                        continue
+                for tr, ttravel, dtravel in truck_legs:
                     arrive_t = tr["avail_s"] + ttravel
-                    start = max(ready, arrive_t)
+                    start = ready if ready > arrive_t else arrive_t
                     if start >= ld["shift_end"] - EPS or start >= tr["shift_end"] - EPS:
                         continue
-                    dtravel, dpath, dedge_ids = tr["router"].travel_path(w["node"], dump_node)
-                    if dtravel is None:
-                        continue
-                    amount = min(w["remaining_m3"], tr["capacity"])
+                    amount = remaining if remaining < tr["capacity"] else tr["capacity"]
                     duration = amount / ld["rate"]
                     if start + duration + dtravel + unload_s > tr["shift_end"] + EPS:
                         continue
@@ -406,16 +471,10 @@ def _simulate_loading_multi(problem, routers, windrows):
                             w,
                             tr,
                             ltravel,
-                            lpath,
-                            ledge_ids,
                             arrive_l,
                             ttravel,
-                            tpath,
-                            tedge_ids,
                             arrive_t,
                             dtravel,
-                            dpath,
-                            dedge_ids,
                             amount,
                             duration,
                             start,
@@ -432,21 +491,20 @@ def _simulate_loading_multi(problem, routers, windrows):
             w,
             tr,
             ltravel,
-            lpath,
-            ledge_ids,
             arrive_l,
             ttravel,
-            tpath,
-            tedge_ids,
             arrive_t,
             dtravel,
-            dpath,
-            dedge_ids,
             amount,
             duration,
             start,
         ) = best
         end = start + duration
+        # Пути (и edge_ids) нужны только для выбранного события: по одной
+        # Dijkstra на плечо, а не на каждого кандидата перебора.
+        _, lpath, ledge_ids = cache.travel_path(ld["router"], ld["node"], w["node"])
+        _, tpath, tedge_ids = cache.travel_path(tr["router"], tr["node"], w["node"])
+        _, dpath, dedge_ids = cache.travel_path(tr["router"], w["node"], dump_node)
 
         if ltravel > EPS:
             ld["timeline"].append(
@@ -555,7 +613,7 @@ def _simulate_loading_multi(problem, routers, windrows):
         tr["node"] = dump_node
 
     for ld in loaders:
-        back, bpath, bedge_ids = ld["router"].travel_path(ld["node"], ld["veh"]["base_node"])
+        back, bpath, bedge_ids = cache.travel_path(ld["router"], ld["node"], ld["veh"]["base_node"])
         if back is not None and back > EPS:
             ld["timeline"].append(
                 {

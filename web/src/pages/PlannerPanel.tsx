@@ -42,6 +42,8 @@ interface Props {
   /** Утверждённая политика рёбер: бейдж и сброс (TZ §3.4). */
   edgePolicy?: EdgePolicy | null;
   onResetPolicy?: () => void;
+  /** Сообщить SPA район выбранного подрядчика (карта переезжает туда). */
+  onFocusDistrict?: (bbox: string[]) => void;
 }
 
 const DEFAULT_DISTRICT: LonLatBbox = [158.453, 52.889, 158.833, 53.177];
@@ -75,6 +77,7 @@ export function PlannerPanel({
   onDeleteHistory,
   edgePolicy,
   onResetPolicy,
+  onFocusDistrict,
 }: Props) {
   const [contractorId, setContractorId] = useState(contractors[0]?.id ?? "");
   const [snow, setSnow] = useState(initialParams?.snow ?? 8);
@@ -131,7 +134,11 @@ export function PlannerPanel({
   const chooseContractor = (id: string) => {
     setContractorId(id);
     const next = contractors.find((item) => item.id === id);
-    if (next) setBbox(next.district.map(String));
+    if (next) {
+      const district = next.district.map(String);
+      setBbox(district);
+      onFocusDistrict?.(district);
+    }
     setPhase("idle");
     setMessage(null);
   };

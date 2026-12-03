@@ -1,0 +1,16 @@
+{
+  "include": ["src", "tests", "scripts", "vulture_whitelist.py"],
+  "exclude": [
+    "**/__pycache__",
+    ".venv",
+    ".worktrees",
+    ".run",
+    "_hgs_probe",
+    "native",
+    "web",
+    "data"
+  ],
+  "extraPaths": ["src"],
+  "venvPath": ".",
+  "venv": ".venv"
+}

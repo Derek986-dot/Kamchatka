@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import math
-from collections import deque
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -111,13 +110,13 @@ class HgsDistrictConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # Шаги радиуса ядра вокруг базы, км. Первый, вместивший min_core_edges,
-    # становится рабочим ядром.
+    # Шаги радиуса ядра вокруг базы, км. Первый, вместивший min_core_edges
+    # и достаточно улиц, становится рабочим ядром.
     core_radius_steps_km: tuple[float, ...] = (1.5, 2.0, 2.5, 3.0)
     min_core_edges: int = Field(400, ge=1)
-    # Ограничение компактного ядра: HGS и последующая симуляция погрузки
-    # остаются предсказуемыми по времени. Ядро растёт BFS от базы.
-    max_core_nodes: int = Field(160, ge=2)
+    # Потолок размера диска: HGS и последующая симуляция погрузки остаются
+    # предсказуемыми по времени даже на плотной застройке.
+    max_disk_edges: int = Field(14000, ge=1)
     max_priority_edges: int = Field(450, ge=1, le=450)
     min_required_edges: int = Field(0, ge=0)
     time_limit_s: float = Field(6.0, gt=0)
@@ -272,82 +271,124 @@ def _district_anchor(graph: dict, district: tuple[float, float, float, float]) -
     return _nearest_node(candidates, center_lon, center_lat)
 
 
-def _core_subgraph(graph: dict, depot_node: dict, config: HgsDistrictConfig):
-    """Реальный граф, обрезанный до ядра вокруг базы по шагам радиуса."""
-    sub = None
-    radius_km = None
+def _norm_name(name: str) -> str:
+    return " ".join(str(name).strip().lower().split())
+
+
+def _street_names(edges: list[dict]) -> set[str]:
+    """Множество нормализованных имён улиц (priority-1, иначе priority<=2)."""
+    names = {
+        _norm_name(edge["name"])
+        for edge in edges
+        if edge.get("name") and int(edge.get("priority") or 3) == 1
+    }
+    if names:
+        return names
+    return {
+        _norm_name(edge["name"])
+        for edge in edges
+        if edge.get("name") and int(edge.get("priority") or 9) <= 2
+    }
+
+
+def _radius_subgraph(graph: dict, anchor: dict, config: HgsDistrictConfig) -> tuple[dict, float]:
+    """Все рёбра диска вокруг базы, радиус растёт по core_radius_steps_km.
+
+    Берём ВСЕ рёбра диска (а не BFS-обрезку): обрезка рвёт направленную
+    достижимость плеч (плуг не может доехать до вала или до полигона).
+    Радиус увеличивается, пока в диске не наберётся достаточно разных улиц
+    (```max(2*plows, 12)```) или пока размер не перевалит max_disk_edges.
+    """
+    lon0, lat0 = float(anchor["lon"]), float(anchor["lat"])
+    coslat = math.cos(math.radians(lat0))
+    target_streets = max(config.plows * 2, 12)
+    chosen: tuple[dict, float] | None = None
     for step_km in config.core_radius_steps_km:
         radius = step_km / KM_PER_DEG_LAT
-        west = float(depot_node["lon"]) - radius
-        south = float(depot_node["lat"]) - radius
-        east = float(depot_node["lon"]) + radius
-        north = float(depot_node["lat"]) + radius
-        edges = [
-            edge
-            for edge in graph["edges"]
-            if any(west <= lon <= east and south <= lat <= north for lon, lat in edge["geometry"])
-        ]
-        if len(edges) >= config.min_core_edges:
-            node_ids = {str(edge["u"]) for edge in edges} | {str(edge["v"]) for edge in edges}
-            nodes = [node for node in graph["nodes"] if str(node["id"]) in node_ids]
-            sub = {
-                "meta": {**(graph.get("meta") or {}), "bbox": [west, south, east, north]},
-                "nodes": nodes,
-                "edges": edges,
-            }
-            radius_km = step_km
-            break
-    if sub is None:
+        radius2 = radius * radius
+        edges = []
+        for edge in graph["edges"]:
+            for lon, lat in edge.get("geometry") or []:
+                if ((lon - lon0) * coslat) ** 2 + (lat - lat0) ** 2 <= radius2:
+                    edges.append(edge)
+                    break
+        if len(edges) < config.min_core_edges:
+            continue
+        node_ids = {str(edge["u"]) for edge in edges} | {str(edge["v"]) for edge in edges}
+        nodes = [node for node in graph["nodes"] if str(node["id"]) in node_ids]
+        sub = {
+            "meta": {
+                **(graph.get("meta") or {}),
+                "bbox": [lon0 - radius, lat0 - radius, lon0 + radius, lat0 + radius],
+            },
+            "nodes": nodes,
+            "edges": edges,
+        }
+        acceptable = len(edges) <= config.max_disk_edges
+        if chosen is None or acceptable:
+            chosen = (sub, step_km)
+        if acceptable and len(_street_names(edges)) >= target_streets:
+            return sub, step_km
+    if chosen is None:
         raise ValueError(
             "вокруг базы слишком мало дорог для HGS: "
             f"нужно {config.min_core_edges} рёбер в радиусе "
             f"{config.core_radius_steps_km[-1]:g} км"
         )
-    if radius_km is None:
-        raise ValueError("не удалось определить радиус ядра")
-    return sub, radius_km
+    return chosen
 
 
-def _compact_core(core: dict, depot_id: str, max_nodes: int) -> dict:
-    """Связное компактное ядро вокруг базы (BFS по рёбрам ядра)."""
-    adjacency: dict[str, set[str]] = {}
-    for edge in core["edges"]:
-        left, right = str(edge["u"]), str(edge["v"])
-        adjacency.setdefault(left, set()).add(right)
-        adjacency.setdefault(right, set()).add(left)
-    seen = {depot_id}
-    queue = deque([depot_id])
-    while queue and len(seen) < max_nodes:
-        current = queue.popleft()
-        for neighbour in sorted(adjacency.get(current, ())):
-            if neighbour in seen:
+def _required_by_street(edges: list[dict], config: HgsDistrictConfig) -> list:
+    """До бюджета рёбер, сбалансированно по разным улицам.
+
+    Группируем именованные priority-1 рёбра одного way_id, оставляем по одной
+    (самой длинной) части на каждое нормализованное имя улицы, до
+    ``max(3*plows, 12)`` улиц; на улицу -- не больше ``budget // улиц`` рёбер,
+    чтобы HGS не свалился на одну улицу. Возвращает id рёбер (как в графе).
+    """
+    budget = min(config.max_priority_edges, max(config.plows * 15, 120))
+
+    def collect(min_priority: int) -> dict[str, dict]:
+        groups: dict[str, dict] = {}
+        for edge in edges:
+            if not edge.get("name") or int(edge.get("priority") or 9) > min_priority:
                 continue
-            seen.add(neighbour)
-            queue.append(neighbour)
-            if len(seen) >= max_nodes:
-                break
-    edges = [edge for edge in core["edges"] if str(edge["u"]) in seen and str(edge["v"]) in seen]
-    nodes = [node for node in core["nodes"] if str(node["id"]) in seen]
-    return {"meta": core["meta"], "nodes": nodes, "edges": edges}
+            way_id = str(edge.get("way_id") or edge.get("id"))
+            group = groups.setdefault(way_id, {"name": edge["name"], "edges": [], "length": 0.0})
+            group["edges"].append(edge)
+            group["length"] += float(edge.get("length_m") or 0.0)
+        return groups
 
-
-def _required_edges(sub: dict, config: HgsDistrictConfig) -> list[str]:
-    """Именованные priority-1 рёбра (до лимита), при пустоте -- priority<=2."""
-    named = [
-        edge for edge in sub["edges"] if edge.get("name") and int(edge.get("priority") or 3) == 1
-    ]
-    named.sort(key=lambda edge: float(edge.get("length_m", 0.0)), reverse=True)
-    required = [edge["id"] for edge in named[: config.max_priority_edges]]
-    if not required or len(required) < config.min_required_edges:
-        chosen = set(required)
-        extra = [
-            edge
-            for edge in sub["edges"]
-            if edge.get("name") and int(edge.get("priority") or 9) <= 2 and edge["id"] not in chosen
-        ]
-        extra.sort(key=lambda edge: float(edge.get("length_m", 0.0)), reverse=True)
-        required.extend(edge["id"] for edge in extra[: config.max_priority_edges - len(required)])
-    return required
+    groups = collect(1)
+    if not groups:
+        groups = collect(2)
+    candidates = sorted(groups.values(), key=lambda item: item["length"], reverse=True)
+    seen: set[str] = set()
+    chosen: list[dict] = []
+    limit = max(config.plows * 3, 12)
+    for group in candidates:
+        key = _norm_name(group["name"])
+        if key in seen:
+            continue
+        seen.add(key)
+        chosen.append(group)
+        if len(chosen) >= limit:
+            break
+    if not chosen:
+        return []
+    per_street = max(2, budget // len(chosen))
+    ids: list = []
+    seen_edges: set = set()
+    for group in chosen:
+        ordered = sorted(
+            group["edges"], key=lambda edge: float(edge.get("length_m") or 0.0), reverse=True
+        )
+        for edge in ordered[:per_street]:
+            edge_id = edge["id"]
+            if edge_id not in seen_edges:
+                seen_edges.add(edge_id)
+                ids.append(edge_id)
+    return ids[:budget]
 
 
 def _dump_node(sub: dict, depot_id: str) -> dict:
@@ -399,42 +440,12 @@ def build_district_plan(graph: dict, config: HgsDistrictConfig) -> tuple[dict, d
     anchor_lon = float(anchor_node["lon"])
     anchor_lat = float(anchor_node["lat"])
 
-    sub, radius_km = _core_subgraph(graph, anchor_node, config)
-    base_depot = _nearest_node(sub["nodes"], anchor_lon, anchor_lat) or anchor_node
-    depot_id = str(base_depot["id"])
-
-    # Компактное ядро может попасть в квартал без именованных улиц: тогда HGS
-    # нечего планировать. Растим ядро BFS вокруг базы, пока не наберём
-    # достаточно именованных priority-1 рёбер; если не вышло -- берём лучшее
-    # из перебранных, а в крайнем случае -- полное ядро радиуса.
-    min_required = max(config.plows, 20)
-    chosen_sub: dict | None = None
-    chosen_depot: dict | None = None
-    best_sub: dict | None = None
-    best_depot: dict | None = None
-    best_required = -1
-    for factor in (1, 2, 4):
-        core = _compact_core(sub, depot_id, config.max_core_nodes * factor)
-        core_depot = _nearest_node(core["nodes"], anchor_lon, anchor_lat) or base_depot
-        required_count = len(_required_edges(core, config))
-        if required_count > best_required:
-            best_required = required_count
-            best_sub, best_depot = core, core_depot
-        if required_count >= min_required:
-            chosen_sub, chosen_depot = core, core_depot
-            break
-    if chosen_sub is None:
-        chosen_sub, chosen_depot = (
-            (best_sub, best_depot) if best_sub is not None else (sub, base_depot)
-        )
-    sub = chosen_sub
-    if chosen_depot is None:
-        raise ValueError("не удалось выбрать базу района")
-    depot_node = chosen_depot
+    sub, radius_km = _radius_subgraph(graph, anchor_node, config)
+    depot_node = _nearest_node(sub["nodes"], anchor_lon, anchor_lat) or anchor_node
     depot = str(depot_node["id"])
 
     edge_name = {edge["id"]: edge.get("name") for edge in sub["edges"]}
-    required = _required_edges(sub, config)
+    required = _required_by_street(sub["edges"], config)
     if not required:
         raise ValueError("в ядре района нет именованных улиц для HGS")
 
@@ -521,8 +532,8 @@ def build_district_plan(graph: dict, config: HgsDistrictConfig) -> tuple[dict, d
     if normalized_passes:
         plan["meta"]["passes"] = int(max(normalized_passes)) + 1
     plan["meta"]["hgs_note"] = (
-        "HGS на реальном городском графе: ядро ~%.1f км вокруг базы, "
-        "%d улиц-рёбер, общий полигон на краю ядра." % (radius_km, len(required))
+        "HGS на реальном городском графе: диск ~%.1f км вокруг базы, "
+        "%d улиц-рёбер, общий полигон на краю диска." % (radius_km, len(required))
     )
     return plan, diagnostics, radius_km
 

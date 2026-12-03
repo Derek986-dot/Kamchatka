@@ -127,6 +127,8 @@ interface Props {
   depot: PlanLoadPoint | null;
   loadPoints: PlanLoadPoint[];
   gps: GpsPoint[];
+  /** Район выбранного подрядчика: карта переезжает туда при смене подрядчика. */
+  focusBbox?: Array<string | number> | null;
   onSelectVehicle: (id: string) => void;
   onSelectDeviation: (id: string) => void;
   children?: ReactNode;
@@ -142,6 +144,7 @@ export function MapView({
   depot,
   loadPoints,
   gps,
+  focusBbox,
   onSelectVehicle,
   onSelectDeviation,
   children,
@@ -387,6 +390,23 @@ export function MapView({
     element.textContent = vehicle.id;
     element.style.background = vehicle.color;
   }, [ready, vehicles, selectedVehicle, time]);
+
+  // Переезд к району выбранного подрядчика: иначе смена подрядчика не меняла
+  // карту, и казалось, что карта «ООО Камчатка-Дорсервис» не работает.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !focusBbox || focusBbox.length !== 4) return;
+    const [west, south, east, north] = focusBbox.map(Number);
+    if (![west, south, east, north].every((value) => Number.isFinite(value))) return;
+    if (!(west < east && south < north)) return;
+    map.fitBounds(
+      [
+        [west, south],
+        [east, north],
+      ],
+      { padding: 56, duration: 500 },
+    );
+  }, [ready, focusBbox]);
 
   // Keep the routes and selected vehicle in view when the plan arrives.
   useEffect(() => {
