@@ -1,4 +1,4 @@
-"""WP1: движок LNS удалён; допустимы только swgi и hgs."""
+"""Движок один — HGS; LNS и прочие удалены."""
 
 import pytest
 from pydantic import ValidationError
@@ -6,9 +6,10 @@ from pydantic import ValidationError
 from shiftplan.core.config import ENGINES, Settings
 
 
-def test_engines_are_swgi_and_hgs_only():
-    assert ENGINES == ("swgi", "hgs")
+def test_only_hgs_engine_is_supported():
+    assert ENGINES == ("hgs",)
     assert "lns" not in ENGINES
+    assert "swgi" not in ENGINES
 
 
 def test_default_engine_rejects_removed_lns():

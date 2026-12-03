@@ -19,8 +19,8 @@ data/
 │   ├── gps_minimal.csv        минимальный GPS
 │   ├── trackers_minimal.csv   привязка трекер → машина
 │   ├── snapshot_minimal.json  пример снимка плана
-│   ├── demo_plan_city.json    регенерируемый демо-план (см. §7)
-│   └── demo_gps_city.json     регенерируемый демо-GPS (см. §7)
+│   ├── demo_plan_city.json    статический демо-план (см. §7)
+│   └── demo_gps_city.json     статический демо-GPS (см. §7)
 └── contractors.json           справочник подрядчиков
 ```
 
@@ -361,13 +361,13 @@ TRK-100,П-01,2026-11-22T12:00:00Z,2026-11-23T09:00:00Z
 | SQLite аналитики | путь `--db` | SQLite |
 | `input.json` из city | путь, указанный в CLI/API | JSON |
 
-## 7. Демо-артефакты: генерация, а не коммит
+## 7. Демо-артефакты
 
 `examples/demo_plan_city.json` (~800 КиБ) и `examples/demo_gps_city.json`
-(~45 КиБ) воспроизводятся командой `poe demo-regen` примерно за 4 с. По
-[`adr/0006-large-data.md`](adr/0006-large-data.md) их место — генерация +
-`.gitignore`, а не git. `graph_city_data.js` при этом не трогается (LFS). Если
-нужно сравнить демо-план, сначала выполните `poe demo-regen`.
+(~45 КиБ) — статические закоммиченные фикстуры для `/api/plans/demo` и
+`/api/analytics/demo`. Исторически они генерировались `poe demo-regen` (~4 с),
+но генератор удалён вместе с движком SWGI, поэтому файлы хранятся в git как
+есть. `graph_city_data.js` при этом не трогается (LFS).
 
 ## 8. Что не коммитить
 

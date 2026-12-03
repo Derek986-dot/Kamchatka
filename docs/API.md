@@ -11,13 +11,12 @@ HTTP — `src/shiftplan/services/api_logic.py`. Схема OpenAPI отдаёт�
 ## Запуск
 
 ```bat
-python -m shiftplan.cli serve --host 127.0.0.1 --port 8080 --engine swgi
+python -m shiftplan.cli serve --host 127.0.0.1 --port 8080
 ```
 
-`--engine` задаёт движок по умолчанию для `/api/plan`
-(`swgi` или `hgs`). Переменная окружения — `SNEGOPLAN_DEFAULT_ENGINE`.
-`swgi` работает без внешних зависимостей; `hgs` требует собранный бинарник
-(см. [`runbook.md`](runbook.md) и [`algorithms/hgs.md`](algorithms/hgs.md)).
+HGS — единственный движок (`--engine hgs` или `SNEGOPLAN_DEFAULT_ENGINE=hgs`).
+Требует собранный бинарник (см. [`runbook.md`](runbook.md) и
+[`algorithms/hgs.md`](algorithms/hgs.md)); без него `/api/plan` отвечает `422`.
 
 ## Общие правила
 
@@ -84,10 +83,9 @@ python -m shiftplan.cli serve --host 127.0.0.1 --port 8080 --engine swgi
   "status": "ok",
   "api_version": "1",
   "version": "0.1.0",
-  "default_engine": "swgi",
+  "default_engine": "hgs",
   "engines": [
-    {"name": "swgi", "available": true},
-    {"name": "hgs", "available": false}
+    {"name": "hgs", "available": true}
   ],
   "excel": true,
   "ui": true,
@@ -166,7 +164,7 @@ python -m shiftplan.cli serve --host 127.0.0.1 --port 8080 --engine swgi
 | `input` | object | готовый `input.json` |
 | `input_xlsx_base64` | string | Excel в base64 (плюс `filename`) |
 | `input_path` | string | имя файла в `data/examples/` (JSON или Excel) |
-| `engine` | string | `swgi` или `hgs`; по умолчанию движок сервера |
+| `engine` | string | `hgs` (единственный движок) |
 | `options` | object | `hgs` (путь к бинарнику), `time_limit_s`, `seed` |
 
 Ответ:
@@ -174,7 +172,7 @@ python -m shiftplan.cli serve --host 127.0.0.1 --port 8080 --engine swgi
 ```json
 {
   "ok": true,
-  "engine": "swgi",
+  "engine": "hgs",
   "hgs": {"available": true, "path": "..."},
   "metrics": {"windrow_volume_m3": 0, "loaded_m3": 0, "...": "..."},
   "input_meta": {"name": "..."},
@@ -206,12 +204,11 @@ python -m shiftplan.cli serve --host 127.0.0.1 --port 8080 --engine swgi
 |---|---|---|
 | `contractor_id` | string | обязателен |
 | `bbox` | `[minlon,minlat,maxlon,maxlat]` | `contractor.district` |
-| `engine` | `swgi`/`hgs` | движок сервера |
+| `engine` | `hgs` | движок сервера |
 | `snow_cm` | number | `8`, зажимается в `0…60` |
 | `plows` | int | `5` (1…50) |
 | `loaders` | int | `2` (0…50) |
 | `trucks` | int | `4` (1…200) |
-| `ways_per_plow` | int | `4` (1…20) |
 | `shift_start` | number | — |
 | `edge_policy` | object | — (применяется только при `status=approved`) |
 

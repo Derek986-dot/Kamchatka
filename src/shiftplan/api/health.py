@@ -64,10 +64,7 @@ def _module_available(name: str) -> bool:
 
 
 def _engine_statuses(settings: Settings) -> list[EngineStatus]:
-    return [
-        EngineStatus(name="swgi", available=True),
-        _hgs_status(settings),
-    ]
+    return [_hgs_status(settings)]
 
 
 @router.get(

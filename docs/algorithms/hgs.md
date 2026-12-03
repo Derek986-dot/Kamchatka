@@ -4,14 +4,14 @@
 (`hgs.cpp`, `instance.cpp`, `main.cpp`, `json.hpp`), Python-адаптер —
 `src/shiftplan/engines/hgs_cpp.py`.
 
-Движок выбирается явно: `--engine hgs` (CLI) или `engine: "hgs"` (API). Если
-бинарник не найден, CLI/API возвращают понятную ошибку (`422` в API), а не
-молча переключаются на SWGI.
+HGS — единственный движок планирования: `--engine hgs` (CLI) или
+`engine: "hgs"` (API, значение по умолчанию). Если бинарник не найден,
+CLI/API возвращают понятную ошибку (`422` в API).
 
 ## Что попадает в инстанс
 
 1. `plows.build_tasks(problem)` строит задачи `(edge, pass_idx, eff_width)` и
-   список `unreachable` — так же, как для SWGI. Число проходов задаёт самый
+   список `unreachable` для любого плана. Число проходов задаёт самый
    широкий допустимый плуг; исполнитель обязан покрыть эффективную ширину.
 2. `build_hgs_instance(problem, routers, tasks)` собирает JSON инстанса:
    классы плугов, задачи с `start`/`end` узлами и `service_time`, параметры.
@@ -156,8 +156,8 @@ uv run poe hgs-check
 
 ## Бенчмарки
 
-`scripts/bench_engines.py` (задача `poe bench`) сравнивает `swgi` и
-`hgs` на `data/examples/input.json` и печатает таблицу:
+`scripts/bench_engines.py` (задача `poe bench`) прогоняет `hgs`
+на `data/examples/input.json` и печатает таблицу:
 
 | engine | wall_s | makespan_s | loaded_m3 | status |
 |--------|--------|------------|-----------|--------|

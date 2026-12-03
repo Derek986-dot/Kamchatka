@@ -12,7 +12,7 @@ from shiftplan.domain.model import Problem  # noqa: E402
 from shiftplan.domain.plows import build_tasks  # noqa: E402
 from shiftplan.domain.policy import PolicyError, build_edge_policy, validate_policy  # noqa: E402
 from shiftplan.domain.router import Router  # noqa: E402
-from shiftplan.plan import build_plan  # noqa: E402
+from tests.support.greedy_planner import build_greedy_plan  # noqa: E402
 
 
 def _data(policy=None):
@@ -177,7 +177,7 @@ def test_skip_service_excludes_edge_but_keeps_it_drivable():
     assert "S1" not in {u["edge_id"] for u in unreachable}
     router = Router(problem, 2.0, 10.0)
     assert router.travel_path(0, 1)[0] is not None
-    plan = build_plan(problem, engine="swgi")
+    plan = build_greedy_plan(problem)
     assert "S1" in plan["meta"]["skipped_edges"]
     assert "S1" not in {e["edge_id"] for e in plan["road_events"]}
 

@@ -38,7 +38,7 @@ from shiftplan.engines.hgs_cpp import (  # noqa: E402
     build_hgs_instance,
     decode_routes,
 )
-from shiftplan.plan import build_plan  # noqa: E402
+from tests.support.greedy_planner import build_greedy_plan  # noqa: E402
 
 INPUT = os.path.normpath(os.path.join(ROOT, "data", "examples", "input.json"))
 ISSUED = "2026-11-24T00:00:00Z"
@@ -75,7 +75,7 @@ def test_truck_without_route_to_dump_delivers_nothing():
     клиренса туда не проходит. Раньше td подменялся нулём: сегмент dump
     появлялся без to_dump, а loaded_m3 рос.
     """
-    plan = build_plan(Problem(_with("dump.node", 12)), engine="swgi")
+    plan = build_greedy_plan(Problem(_with("dump.node", 12)))
     segs = _segments(plan)
     assert not [s for s in segs if s.get("purpose") == "to_dump"]
     assert not [s for s in segs if s.get("kind") == "dump"]
@@ -90,7 +90,7 @@ def test_plow_with_unreachable_finish_is_clear_error():
     """Финиш плуга за непроезжим ребром -> ValueError с именем плуга."""
     data = _with("vehicles.plows.0.end_node", 12)
     with pytest.raises(ValueError, match="П-01"):
-        build_plan(Problem(data), engine="swgi")
+        build_greedy_plan(Problem(data))
 
 
 def test_zero_return_leg_keeps_geometry_valid():
@@ -101,7 +101,7 @@ def test_zero_return_leg_keeps_geometry_valid():
         edge["required"] = edge["id"] in ("A1",)
     data["vehicles"]["plows"] = data["vehicles"]["plows"][:1]
     data["vehicles"]["plows"][0]["end_node"] = 1  # A1 ведёт 0 -> 1
-    plan = build_plan(Problem(data), engine="swgi")
+    plan = build_greedy_plan(Problem(data))
     for seg in _segments(plan):
         geometry = seg.get("geometry") or {}
         if geometry.get("type") == "LineString":
@@ -162,7 +162,7 @@ def test_zero_empty_speed_is_clear_error(cls):
     data = _base()
     data["vehicles"][cls][0]["v_empty_kmh"] = 0
     with pytest.raises(ValueError, match="v_empty_kmh"):
-        build_plan(Problem(data), engine="swgi")
+        build_greedy_plan(Problem(data))
 
 
 # ------------------------------------------------------- shift_id по tz
@@ -174,11 +174,11 @@ def test_shift_id_uses_local_scale_date():
         ZoneInfo("Asia/Kamchatka")
     except Exception:  # pragma: no cover - на Windows без tzdata
         pytest.skip("нет базы часовых поясов (tzdata): shift_id по tz не проверить")
-    plan = build_plan(Problem(_base()), engine="swgi")
+    plan = build_greedy_plan(Problem(_base()))
     local = Problem(_with("meta.scale_start_utc", "2026-11-23T00:00:00+12:00"))
     utc = Problem(_with("meta.scale_start_utc", "2026-11-22T12:00:00Z"))
-    local_ver = build_version(local, plan, engine="swgi", issued_at_utc=ISSUED)
-    utc_ver = build_version(utc, plan, engine="swgi", issued_at_utc=ISSUED)
+    local_ver = build_version(local, plan, engine="greedy", issued_at_utc=ISSUED)
+    utc_ver = build_version(utc, plan, engine="greedy", issued_at_utc=ISSUED)
     assert local_ver["shift_id"] == "kamchatka-demo/2026-11-23"
     assert utc_ver["shift_id"] == local_ver["shift_id"]
 

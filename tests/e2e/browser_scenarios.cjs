@@ -258,7 +258,7 @@ const STATE = `(() => {
   const panel = $(".panel-content");
   const selects = panel ? [...panel.querySelectorAll("select")] : [];
   const contractorSelect = selects[0] || null;
-  const engineSelect = $('select[aria-label="Движок планирования"]');
+  const engineField = $('[aria-label="Движок планирования"]');
   const messageEl = $(".panel-message");
   const buildButton = all("button").find((button) =>
     (button.textContent || "").includes("Спроектировать"),
@@ -336,9 +336,12 @@ const STATE = `(() => {
     contractorNames: contractorSelect
       ? [...contractorSelect.options].map((option) => (option.textContent || "").trim())
       : [],
-    engine: engineSelect ? engineSelect.value : "",
-    engineOptions: engineSelect ? [...engineSelect.options].map((option) => option.value) : [],
-    engineDisabled: engineSelect ? engineSelect.disabled : null,
+    engine: engineField ? engineField.value : "",
+    engineOptions: engineField && engineField.tagName === "SELECT"
+      ? [...engineField.options].map((option) => option.value)
+      : [],
+    engineDisabled: engineField ? Boolean(engineField.disabled) : null,
+    engineReadOnly: engineField ? Boolean(engineField.readOnly) : null,
     buildPresent: Boolean(buildButton),
     rows: all(".timeline-row").length,
     message: messageEl ? (messageEl.textContent || "").trim() : "",
@@ -580,23 +583,22 @@ async function waitForState(cdp, predicate, timeoutMs, label) {
       contractors.state ? `${contractors.state.contractorCount}: ${contractors.state.contractorNames.join(" | ")}` : "no state",
     );
 
-    // 3. Engine selector lists swgi/hgs and the default engine is selected.
+    // 3. Engine field is a static, read-only HGS (SWGI removed).
     const engines = await waitForState(
       cdp,
-      (state) =>
-        state.engineOptions.includes("swgi") && state.engineOptions.includes("hgs"),
+      (state) => Boolean(state.engine) && state.engine.toLowerCase() === "hgs",
       20000,
-      "engines",
+      "engine field",
     );
     check(
-      "engine select shows swgi/hgs",
-      engines.ok,
-      engines.state ? engines.state.engineOptions.join(", ") : "no state",
+      "engine field is HGS",
+      engines.ok && engines.state.engineReadOnly === true,
+      engines.state ? `value=${engines.state.engine}` : "no state",
     );
 
     const defaultSelected = await waitForState(
       cdp,
-      (state) => Boolean(state.engine) && (!defaultEngine || state.engine === defaultEngine),
+      (state) => Boolean(state.engine) && (!defaultEngine || state.engine.toLowerCase() === defaultEngine),
       20000,
       "default engine",
     );

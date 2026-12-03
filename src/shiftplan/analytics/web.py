@@ -156,7 +156,7 @@ def _summarize_plan(plan, input_path):
     metrics = plan.get("metrics") or {}
     return {
         "available": True,
-        "engine": "swgi",
+        "engine": "hgs",
         "input": input_path,
         "metrics": {"total": metrics.get("total") or {}, "plows": metrics.get("plows") or {}},
         "skipped_edges": list((plan.get("meta") or {}).get("skipped_edges") or []),
@@ -182,7 +182,7 @@ def _build_plan_summary(input_path, profile):
         meta["calibration_profile"] = preview
     else:
         meta.pop("calibration_profile", None)
-    plan = build_plan(Problem(data), engine="swgi")
+    plan = build_plan(Problem(data), engine="hgs")
     return _summarize_plan(plan, input_path)
 
 
@@ -191,14 +191,14 @@ def _plan_summary(input_path, profile):
     if not input_path or not os.path.isfile(input_path):
         return {
             "available": False,
-            "engine": "swgi",
+            "engine": "hgs",
             "input": input_path,
             "error": f"входной файл не найден: {input_path}",
         }
     try:
         mtime = os.path.getmtime(input_path)
     except OSError as exc:
-        return {"available": False, "engine": "swgi", "input": input_path, "error": str(exc)}
+        return {"available": False, "engine": "hgs", "input": input_path, "error": str(exc)}
     key = (os.path.normcase(os.path.abspath(input_path)), mtime, _plan_signature(profile))
     with _PLAN_CACHE_LOCK:
         cached = _PLAN_CACHE.get(key)
@@ -209,7 +209,7 @@ def _plan_summary(input_path, profile):
     except Exception as exc:  # noqa: BLE001 - показываем оператору текст ошибки
         return {
             "available": False,
-            "engine": "swgi",
+            "engine": "hgs",
             "input": input_path,
             "error": f"{type(exc).__name__}: {exc}",
         }
@@ -413,7 +413,7 @@ def _policy_detail(store, profile, *, input_path):
         "plan": {
             "available": bool(before_plan.get("available") and after_plan.get("available")),
             "error": before_plan.get("error") or after_plan.get("error"),
-            "engine": "swgi",
+            "engine": "hgs",
             "input": input_path,
             "before": before_plan,
             "after": after_plan,

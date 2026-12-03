@@ -810,7 +810,6 @@ export function App() {
           ) : tab === "planner" ? (
             <PlannerPanel
               contractors={contractors}
-              health={health}
               vehicles={vehicles}
               shiftStart={shiftStart}
               initialBbox={restoredBbox}

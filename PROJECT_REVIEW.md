@@ -63,7 +63,6 @@ Kamchatka/
 │   ├── engines/hgs_cpp.py         адаптер к native/hgs (компактные матрицы, валидация)
 │   ├── services/
 │   │   ├── api_logic.py           HTTP-free логика ручек (валидация, графы, планы, ApiError)
-│   │   ├── demo.py                генерация демо-артефактов (`python -m shiftplan.services.demo regen`)
 │   │   ├── excel.py               импорт/экспорт XLSX (openpyxl)
 │   │   └── hgs_district.py        district-демо для HGS (компактное ядро)
 │   ├── analytics/                 gps, match, compare, protocol, calibration,
@@ -78,7 +77,7 @@ Kamchatka/
 │
 ├── web/                           React SPA
 │   ├── src/App.tsx                вкладки «Планирование» / «Анализ»
-│   ├── src/pages/PlannerPanel.tsx импорт Excel, движок, сборка демо-плана, KPI
+│   ├── src/pages/PlannerPanel.tsx импорт Excel, поле движка HGS, сборка демо-плана, KPI
 │   ├── src/pages/AnalyticsPanel.tsx  GPS-импорт, отклонения
 │   ├── src/components/{MapView,Timeline,KpiBar}.tsx
 │   ├── src/api.ts                 клиент /api/* с таймаутами
@@ -102,7 +101,7 @@ Kamchatka/
 ├── scripts/                       build_hgs, hgs_check, bench_engines, web_build,
 │                                  web_check, web_types_check, openapi_check,
 │                                  check_docs_refs, secrets_check, fetch_tiles,
-│                                  fetch_city_map, make_demo_routes, _console
+│                                  fetch_city_map, _console
 ├── docs/                          API/ARCHITECTURE/PRODUCT/RELEASE/BLOCKERS/
 │                                  coverage/runbook/typing-ratchet + adr/ + product/ + legacy/
 ├── pyproject.toml                 зависимости, ruff/mypy/pytest/coverage/vulture, poe
@@ -118,16 +117,15 @@ Kamchatka/
   `web/dist` (через `StaticFiles`, смонтированный на `/`).
 - Если `web/dist/index.html` нет — `GET /` отдаёт `503` с подсказкой собрать SPA
   (страницы legacy больше нет).
-- HGS — отдельный процесс (`subprocess`), запускается только при `engine=hgs`.
+- HGS — единственный движок планирования; отдельный процесс (`subprocess`).
 - Аналитический дашборд оператора (`analytics.web`) — **отдельный** stdlib
   `ThreadingHTTPServer`, не часть продуктового API (см. B-09).
 
 ## 5. Сквозные потоки
 
-### 5.1 Демо/районный план (SPA, по умолчанию SWGI)
+### 5.1 Демо/районный план (SPA, HGS)
 `POST /api/plans/build {contractor_id, snow_cm, ...}` → `services.api_logic._build_demo_plan`
-→ для swgi: `domain.city_map` + `plan.build_plan`; для hgs:
-`services.hgs_district.build_district_demo` (компактное ядро) → JSON плана в ответ.
+→ `services.hgs_district.build_district_demo` (компактное ядро) → JSON плана в ответ.
 
 ### 5.2 Импорт Excel
 `POST /api/plan {xlsx_base64, filename, engine}` или `{input_path}` →
@@ -147,7 +145,7 @@ MapLibre. `?full=1` ограничен 8 МиБ (иначе 413 с подска�
 FastAPI, схема `/api/openapi.json`, Swagger `/api/docs`, ReDoc выключен.
 Все пути (метод — эндпоинт):
 
-- `GET /api/health` — статус/движки/Excel/UI/graph/max_body_mb.
+- `GET /api/health` — статус/движок/Excel/UI/graph/max_body_mb.
 - `GET /api/contractors` — список подрядчиков из `data/contractors.json`.
 - `GET /api/plans/demo` — предрасчитанный демо-план (`data/examples/demo_plan_city.json`).
 - `GET /api/analytics/demo` — предрасчитанные демо-GPS (`demo_gps_city.json`).
@@ -211,11 +209,10 @@ CSV `tracker_id,timestamp,lat,lon` (+ опции); реестр трекеров
 
 ## 8. Алгоритмы
 
-- **SWGI** (`domain/plows.py`): детерминированная эвристика маршрутизации,
-  работает без C++ и является дефолтом API.
-- **HGS** (`native/hgs` + `engines/hgs_cpp.py`): Hybrid Genetic Search,
-  компактные матрицы времени, детерминизм по seed; бинарник разрешается
-  `--hgs` → `SHIFTPLAN_HGS` → `SNEGOPLAN_HGS_BIN` → `PATH` → `native/hgs/build`.
+- **HGS** (`native/hgs` + `engines/hgs_cpp.py`): Hybrid Genetic Search —
+  единственный движок маршрутизации, компактные матрицы времени, детерминизм по
+  seed; бинарник разрешается `--hgs` → `SHIFTPLAN_HGS` → `SNEGOPLAN_HGS_BIN` →
+  `PATH` → `native/hgs/build`.
 - **Loading** (`domain/loading.py`): валы после проходов, погрузчики (теперь
   **поддержаны несколько**), самосвалы, полигон, таймлайны; `make_windrows`.
 - **Passes/скорость** (`domain/model.py`): число проходов по ширине, габариты,
@@ -227,17 +224,17 @@ CSV `tracker_id,timestamp,lat,lon` (+ опции); реестр трекеров
 
 ## 9. CLI (`python -m shiftplan.cli ...`)
 
-- `serve [--host --port --engine {swgi,hgs,lns} --token --reload]` — FastAPI+SPA.
+- `serve [--host --port --engine {hgs} --token --reload]` — FastAPI+SPA.
   С `--reload` настройки пробрасываются через `SNEGOPLAN_*` и используется
   factory `shiftplan.api.app:create_app`.
-- `INPUT OUTPUT [--engine {hgs,swgi} (по умолчанию hgs)] [--hgs PATH]
+- `INPUT OUTPUT [--engine {hgs} (единственный движок)] [--hgs PATH]
   [--hgs-time-limit S] [--hgs-seed N] [--snapshot PATH] [--issued-at-utc ISO]`
   — расчёт плана; `--snapshot` пишет/дописывает snapshot атомарно.
 
 ## 10. Frontend (`web/`)
 
 - `App.tsx` — вкладки «Планирование»/«Анализ».
-- `PlannerPanel` — импорт Excel, выбор движка (swgi/hgs), сборка демо-плана,
+- `PlannerPanel` — импорт Excel, статическое поле движка HGS, сборка демо-плана,
   таймлайн, KPI, экспорт.
 - `AnalyticsPanel` — импорт GPS, отклонения; при `analytics: null` скрывается.
 - `MapView` — MapLibre, bbox-срез городского графа (`fetchGraphBbox`).
@@ -370,9 +367,9 @@ CI (`.github/workflows/ci.yml`) запускает только `uv run poe ...`
 ## 16. Инварианты и «минное поле» (важно для агента)
 
 - **Не перегенерировать golden-данные без причины:** `data/examples/*` участвуют
-  в байтовых сравнениях; `demo_plan_city.json`/`demo_gps_city.json` — общий
-  источник (`poe demo-regen`). План с одним погрузчиком должен оставаться
-  побайтово прежним (нет `metrics.loaders`).
+  в байтовых сравнениях; `demo_plan_city.json`/`demo_gps_city.json` — статические
+  закоммиченные фикстуры (генератор SWGI удалён). План с одним погрузчиком должен
+  оставаться побайтово прежним (нет `metrics.loaders`).
 - **`data/maps/graph_city_data.js`** ~51 МБ под LFS (>8 МиБ → тест 413 для
   `?full=1`). Не коммитить как обычный текст.
 - **HGS:** бинарник `native/hgs/build/hgs.exe`; план на `input.json` ~10 с.
@@ -462,9 +459,9 @@ CI (`.github/workflows/ci.yml`) запускает только `uv run poe ...`
 ## 19. Executive summary (один абзац)
 
 Проект представляет собой рабочий локальный пилот: единый пакет
-`src/shiftplan` с FastAPI-API и React SPA, детерминированный SWGI по умолчанию
-и C++ HGS по требованию, моделирование погрузки/вывоза и GPS-аналитику. После
-W5 удалён весь legacy (`legacy_server.py`, `backend/`, `frontend/`), все гейты
+`src/shiftplan` с FastAPI-API и React SPA, C++ HGS (единственный движок)
+и моделирование погрузки/вывоза плюс GPS-аналитику. После W5 удалён весь legacy
+(`legacy_server.py`, `backend/`, `frontend/`), все гейты
 зелёные (253 теста, покрытие 67 %, e2e 14/14, OpenAPI/доки/секреты/SPA OK),
 приложение реально запускается и считает план. Оставшийся фокус — безопасность
 путей/временных файлов (F-08/F-09/F-14), нереализованный auth/мёртвые настройки,

@@ -7,7 +7,7 @@ GPS → факт против плана, причины оператора → 
 
 ```bat
 uv sync --all-extras
-uv run poe hgs-build     :: собрать C++ HGS (можно пропустить: есть swgi)
+uv run poe hgs-build     :: собрать C++ HGS (обязателен для планирования)
 uv run poe web-build     :: собрать SPA в web/dist
 uv run poe run           :: API + SPA на http://127.0.0.1:8080/
 ```
@@ -34,15 +34,15 @@ docs/             архитектура, API, контракты, runbook, ал
 Подробная карта и границы слоёв — [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 Оглавление документации — [`docs/README.md`](docs/README.md).
 
-## Движки
+## Движок
 
 | Движок | Когда | Детерминизм |
 |---|---|---|
-| `swgi` | быстрый детерминированный план (работает без сборки) | да |
 | `hgs` | качественный план, C++17, нужен собранный бинарник | по `seed` + `time_limit_s` |
 
-Движок выбирается явно (`--engine`, поле `engine` в `POST /api/plan`). Без
-бинарника `engine=hgs` возвращает `422`, молчаливого отката на `swgi` нет.
+HGS — единственный движок планирования. Без собранного бинарника
+`POST /api/plan` и сборка демо-плана возвращают `422` с инструкцией по сборке;
+молчаливого отката на другой движок нет.
 
 ## Аналитика: причины → веса рёбер
 
@@ -59,6 +59,6 @@ docs/             архитектура, API, контракты, runbook, ал
 - [`docs/runbook.md`](docs/runbook.md) — запуск, `poe`-задачи, HGS, SPA, e2e, диагностика.
 - [`docs/API.md`](docs/API.md) — HTTP-контракт; [`docs/contract.md`](docs/contract.md) — форматы файлов.
 - [`docs/data.md`](docs/data.md) — карты, примеры, LFS, лицензии.
-- [`docs/algorithms/`](docs/algorithms/) — HGS, SWGI, погрузка, калибровка.
+- [`docs/algorithms/`](docs/algorithms/) — HGS, погрузка, калибровка.
 - [`docs/adr/`](docs/adr/) — архитектурные решения.
 - [`docs/product/`](docs/product/) — бэклог, roadmap, процесс.

@@ -2,18 +2,11 @@
 
 from .domain.loading import make_windrows, simulate_loading
 from .domain.model import validate_problem
-from .domain.plows import OBJECTIVE_WEIGHTS, build_tasks, plan_plows
+from .domain.plows import OBJECTIVE_WEIGHTS, build_tasks
 from .domain.router import build_routers
 from .engines.hgs_cpp import plan_plows_hgs
 
 ALGORITHM_NOTE = {
-    "swgi": (
-        "Плуги: SWGI (static weighted greedy insertion) -- детерминированная "
-        "эвристика: задачи (ребро, проход) в статическом порядке убывания веса "
-        "priority*length, вставка в позицию с минимальным приращением целевой "
-        "Σ w·completion + холостой + ожидание + переработка; tie-break "
-        "лексикографический."
-    ),
     "hgs": (
         "Плуги: реальный HGS (C++17, гибридный генетический поиск, "
         "hgs/SPEC.md) как внешний бинарник через subprocess; адаптер: класс "
@@ -54,25 +47,26 @@ def _r(x, nd=4):
 
 
 def build_plan(problem, engine="hgs", hgs_binary=None, hgs_time_limit_s=None, hgs_seed=None):
-    """engine: "hgs" (по умолчанию, реальный бинарник, см. hgs_plows) или
-    "swgi" (детерминированная эвристика, без внешних зависимостей)."""
-    if engine not in ("hgs", "swgi"):
-        raise ValueError(f"неизвестный движок: {engine!r} (допустимы hgs, swgi)")
+    """Построить план через HGS (единственный движок проекта)."""
+    if engine != "hgs":
+        raise ValueError(f"неизвестный движок: {engine!r} (допустим только hgs)")
     validate_problem(problem)
     routers = build_routers(problem)
     tasks, unreachable = build_tasks(problem)
-    if engine == "hgs":
-        plow_result = plan_plows_hgs(
-            problem,
-            routers,
-            tasks,
-            unreachable,
-            binary=hgs_binary,
-            time_limit_s=hgs_time_limit_s,
-            seed=hgs_seed,
-        )
-    else:
-        plow_result = plan_plows(problem, routers, tasks, unreachable)
+    plow_result = plan_plows_hgs(
+        problem,
+        routers,
+        tasks,
+        unreachable,
+        binary=hgs_binary,
+        time_limit_s=hgs_time_limit_s,
+        seed=hgs_seed,
+    )
+    return assemble_plan(problem, routers, plow_result, unreachable, ALGORITHM_NOTE["hgs"])
+
+
+def assemble_plan(problem, routers, plow_result, unreachable, algorithm_note):
+    """Собрать JSON плана из готовых маршрутов плугов (без маршрутизации)."""
     windrows, road_events = make_windrows(problem, plow_result)
     loads, loader_timelines, trucks, leftovers = simulate_loading(problem, routers, windrows)
 
@@ -175,7 +169,7 @@ def build_plan(problem, engine="hgs", hgs_binary=None, hgs_time_limit_s=None, hg
             "name": "shiftplan",
             "input": problem.meta.get("name", "input"),
             "shift_s": shift_s,
-            "algorithm": ALGORITHM_NOTE[engine] + LOADING_NOTE,
+            "algorithm": algorithm_note + LOADING_NOTE,
             "dump": {
                 "node": problem.dump["node"],
                 "name": problem.dump["name"],

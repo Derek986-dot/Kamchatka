@@ -16,7 +16,7 @@ sys.path.insert(0, ROOT)
 from shiftplan.domain.model import Problem, load_problem  # noqa: E402
 from shiftplan.domain.plows import build_tasks  # noqa: E402
 from shiftplan.domain.quality import plan_metrics  # noqa: E402
-from shiftplan.plan import build_plan  # noqa: E402
+from tests.support.greedy_planner import build_greedy_plan  # noqa: E402
 
 INPUT = os.path.normpath(os.path.join(ROOT, "data", "examples", "input.json"))
 EPS = 1e-3
@@ -29,7 +29,7 @@ def problem():
 
 @pytest.fixture(scope="module")
 def plan(problem):
-    return build_plan(problem, engine="swgi")
+    return build_greedy_plan(problem)
 
 
 def test_every_required_pass_is_planned_once(problem, plan):
@@ -83,10 +83,10 @@ def test_kpi_conservation_and_report(problem, plan):
 
 def test_plan_build_time_budget(problem):
     start = time.perf_counter()
-    plan = build_plan(problem, engine="swgi")
+    plan = build_greedy_plan(problem)
     elapsed = time.perf_counter() - start
     assert plan["road_events"]
-    assert elapsed < 30.0, f"SWGI на демо-входе занял {elapsed:.1f} с"
+    assert elapsed < 30.0, f"планировщик на демо-входе занял {elapsed:.1f} с"
 
 
 def test_truck_shift_end_is_respected(tmp_path):
@@ -99,7 +99,7 @@ def test_truck_shift_end_is_respected(tmp_path):
     truck["shift_end_s"] = 1200.0
     data["vehicles"]["trucks"] = [truck]
     problem = Problem(data)
-    plan = build_plan(problem, engine="swgi")
+    plan = build_greedy_plan(problem)
     truck_steps = next(v["timeline"] for v in plan["vehicles"] if v["class"] == "truck")
     assert all(seg["end_s"] <= 1200.0 + EPS for seg in truck_steps)
     assert plan["leftovers"]

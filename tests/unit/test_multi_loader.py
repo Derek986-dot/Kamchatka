@@ -15,7 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, ROOT)
 
 from shiftplan.domain.model import Problem, load_problem  # noqa: E402
-from shiftplan.plan import build_plan  # noqa: E402
+from tests.support.greedy_planner import build_greedy_plan  # noqa: E402
 
 DATA = os.path.normpath(os.path.join(ROOT, "data", "examples"))
 INPUT = os.path.join(DATA, "input.json")
@@ -49,7 +49,7 @@ def _problem(loaders=1, trucks_mult=1):
 def test_single_loader_output_is_byte_identical():
     """Золотой план одного погрузчика: код не должен измениться."""
     problem = load_problem(INPUT)
-    plan = build_plan(problem, engine="swgi")
+    plan = build_greedy_plan(problem)
     got = json.dumps(plan, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
     with open(GOLDEN, encoding="utf-8") as stream:
         want = stream.read()
@@ -57,7 +57,7 @@ def test_single_loader_output_is_byte_identical():
 
 
 def test_two_loaders_have_two_non_empty_timelines():
-    plan = build_plan(_problem(loaders=2), engine="swgi")
+    plan = build_greedy_plan(_problem(loaders=2))
     loaders = [vehicle for vehicle in plan["vehicles"] if vehicle["class"] == "loader"]
     assert len(loaders) == 2
     assert all(vehicle["timeline"] for vehicle in loaders)
@@ -66,14 +66,14 @@ def test_two_loaders_have_two_non_empty_timelines():
 
 def test_two_loaders_load_more_with_enough_trucks():
     """Второй погрузчик больше не игнорируется: он вывозит строго больше."""
-    one = build_plan(_problem(loaders=1), engine="swgi")["metrics"]["total"]
-    two = build_plan(_problem(loaders=2), engine="swgi")["metrics"]["total"]
+    one = build_greedy_plan(_problem(loaders=1))["metrics"]["total"]
+    two = build_greedy_plan(_problem(loaders=2))["metrics"]["total"]
     assert two["loaded_m3"] > one["loaded_m3"]
     assert two["leftover_m3"] < one["leftover_m3"]
 
 
 def test_no_windrow_is_loaded_twice():
-    plan = build_plan(_problem(loaders=2), engine="swgi")
+    plan = build_greedy_plan(_problem(loaders=2))
     loaded = {}
     for load in plan["loads"]:
         loaded[load["windrow_id"]] = loaded.get(load["windrow_id"], 0.0) + load["volume_m3"]
@@ -83,7 +83,7 @@ def test_no_windrow_is_loaded_twice():
 
 
 def test_loader_load_events_do_not_overlap():
-    plan = build_plan(_problem(loaders=2), engine="swgi")
+    plan = build_greedy_plan(_problem(loaders=2))
     for vehicle in plan["vehicles"]:
         if vehicle["class"] != "loader":
             continue
@@ -96,7 +96,7 @@ def test_loader_load_events_do_not_overlap():
 
 
 def test_every_load_references_a_real_loader():
-    plan = build_plan(_problem(loaders=2), engine="swgi")
+    plan = build_greedy_plan(_problem(loaders=2))
     loader_ids = {vehicle["id"] for vehicle in plan["vehicles"] if vehicle["class"] == "loader"}
     assert plan["loads"]
     assert {load["loader_id"] for load in plan["loads"]} <= loader_ids

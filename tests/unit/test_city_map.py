@@ -40,7 +40,7 @@ from shiftplan.domain.model import Problem, load_problem  # noqa: E402
 from shiftplan.domain.plows import build_tasks  # noqa: E402
 from shiftplan.domain.router import Router, build_routers  # noqa: E402
 from shiftplan.engines.hgs_cpp import build_hgs_instance  # noqa: E402
-from shiftplan.plan import build_plan  # noqa: E402
+from tests.support.greedy_planner import build_greedy_plan  # noqa: E402
 
 REQUIRED_IDS = [
     "100:1>2",
@@ -400,9 +400,9 @@ def test_shared_lane_not_double_cleaned_in_tasks(problem, instance):
     assert "500:5>6" in edges_in_tasks
 
 
-def test_swgi_plan_on_city_input(problem):
+def test_plan_on_city_input(problem):
     """Штатный конвейер на адаптированном входе: валы есть, недостижимые явно."""
-    plan = build_plan(problem, engine="swgi")
+    plan = build_greedy_plan(problem)
     assert plan["metrics"]["total"]["windrows"] > 0
     un = {u["edge_id"] for u in plan["unreachable"]}
     assert "800:1>9" in un  # габарит

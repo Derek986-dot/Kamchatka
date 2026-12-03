@@ -39,11 +39,10 @@ def test_health_ok(client: TestClient) -> None:
     assert body["status"] == "ok"
     assert body["api_version"] == "1"
     assert body["version"] == shiftplan.__version__
-    assert body["default_engine"] == "swgi"
+    assert body["default_engine"] == "hgs"
 
     engines = body["engines"]
-    assert [engine["name"] for engine in engines] == ["swgi", "hgs"]
-    assert engines[0]["available"] is True
+    assert [engine["name"] for engine in engines] == ["hgs"]
     assert all(isinstance(engine["available"], bool) for engine in engines)
 
     assert isinstance(body["excel"], bool)

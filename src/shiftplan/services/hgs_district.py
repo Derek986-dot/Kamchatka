@@ -5,9 +5,8 @@
 ``time_limit_s=6``, ``seed=1`` и синтетические спецификации машин. Числа машин
 берутся из подрядчика (``plows``/``loaders``/``trucks``), а не хардкодятся.
 
-Модуль не меняет ``services/demo.py``: он предоставляет готовые функции,
-которые demo-API должен вызвать для ``engine="hgs"`` (см. докстринг
-``build_district_demo``).
+Модуль предоставляет готовые функции, которые API плана района вызывает
+для ``engine="hgs"`` (см. докстринг ``build_district_demo``).
 """
 
 from __future__ import annotations
@@ -206,8 +205,8 @@ class HgsDistrictConfig(BaseModel):
 def reject_unsupported_parameters(payload: dict) -> None:
     """Отклонить параметры, которые HGS-демо не умеет (D11).
 
-    ``demo.py`` должен вызвать это до запуска HGS и вернуть HTTP 400 с кодом
-    ``unsupported_parameter`` (см. отчёт по T2.12).
+    ``api_logic._build_demo_plan`` должен вызвать это до запуска HGS и вернуть
+    HTTP 400 с кодом ``unsupported_parameter`` (см. отчёт по T2.12).
     """
     if isinstance(payload, dict) and "ways_per_plow" in payload:
         raise UnsupportedParameterError(
@@ -545,12 +544,12 @@ def build_district_demo(
     config: HgsDistrictConfig | None = None,
     payload: dict | None = None,
 ) -> dict:
-    """Готовый ответ HGS-демо района.
+    """Готовый ответ HGS-плана района.
 
-    ``services/demo.py`` должен для ``engine="hgs"``:
-    1) вызвать :func:`reject_unsupported_parameters` для payload;
-    2) собрать ``HgsDistrictConfig.from_contractor(contractor)``;
-    3) вернуть результат этой функции как есть.
+    API плана района:
+    1) вызывает :func:`reject_unsupported_parameters` для payload;
+    2) собирает ``HgsDistrictConfig.from_contractor(contractor)``;
+    3) возвращает результат этой функции как есть.
 
     Аналитика GPS для HGS-плана не строится (F-06): вместо молчаливо пустого
     ``analytics`` ответ содержит ``analytics: null`` и диагностику

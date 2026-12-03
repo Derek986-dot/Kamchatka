@@ -50,9 +50,9 @@
 `required`) → `POST /api/city/adapt` даёт нормализованный вход → `POST /api/plan`
 считает план → UI рисует таймлайны, валы, погрузки и KPI.
 
-**Приёмка:** при пустом HGS (движок `swgi`) план строится за секунды; на
+**Приёмка:** при собранном HGS план строится за секунды; на
 демовходе `windrows > 0`, `loads > 0`, `makespan_s` конечен; невалидный вход
-даёт `400`, а не пустой план.
+даёт `400`, а не пустой план; без бинарника HGS — `422` с инструкцией.
 
 ### С2. Увидеть, что реально произошло на смене
 
@@ -101,7 +101,7 @@ rollback.
 
 | Блок | Состояние |
 |---|---|
-| Планирование смены (`input.json` → `plan.json`) | Работает: HGS (C++17) и SWGI-запасной движок |
+| Планирование смены (`input.json` → `plan.json`) | Работает: HGS (C++17) — единственный движок |
 | Городской граф → вход планировщика | Работает: 39 023 узла / 81 508 дуг на выходе, WGS84 |
 | HTTP API + статический UI | Работает: локальный пилот на `127.0.0.1` |
 | Excel-обмен входом | Работает: `calibration_profile` сохраняется; `geometry` рёбер — нет (F-09) |
@@ -122,7 +122,7 @@ data/maps/graph_city_data.js + data/examples/*.json
 src/shiftplan/domain/city_map.py   граф + сценарий → input.json
         │
         ▼
-src/shiftplan               model → router → tasks → plows/SWGI или HGS
+src/shiftplan               model → router → tasks → HGS
         │                  → loading → plan.json (+ snapshot)
         ▼
 src/shiftplan/api           FastAPI: /api/health|maps|examples|plan|build|city/adapt
@@ -166,7 +166,7 @@ calibration.fit/approve        профиль + edge policy (SQLite)
 
 ```bat
 :: терминал: API + SPA
-python -m shiftplan.cli serve --port 8080 --engine swgi
+python -m shiftplan.cli serve --port 8080
 :: браузер: http://127.0.0.1:8080/
 ```
 
@@ -179,7 +179,7 @@ python -m shiftplan.cli serve --port 8080 --engine swgi
 CLI-эквивалент (из корня репозитория, пакет установлен):
 
 ```bat
-python -m shiftplan.cli data\examples\input.json out\plan.json --engine swgi
+python -m shiftplan.cli data\examples\input.json out\plan.json --engine hgs
 ```
 
 ## 9. Границы и ограничения
@@ -207,7 +207,7 @@ python -m shiftplan.cli data\examples\input.json out\plan.json --engine swgi
 | **Покрытие** | Доля запланированных/фактически убранных километров смены |
 | **Кандидат калибровки** | Профиль, построенный из подтверждённых событий, до approve |
 | **Edge policy** | Веса/скипы рёбер, выученные по подтверждённым событиям |
-| **SWGI / HGS** | Запасной детерминированный движок / основной оптимизатор (C++) |
+| **HGS** | Основной (и единственный) детерминированный по `seed` оптимизатор маршрутов (C++) |
 
 ## 11. Куда смотреть дальше
 

@@ -12,7 +12,7 @@ sys.path.insert(0, ROOT)
 
 from shiftplan.domain.model import Problem, load_problem  # noqa: E402
 from shiftplan.domain.snapshot import issue_snapshot  # noqa: E402
-from shiftplan.plan import build_plan  # noqa: E402
+from tests.support.greedy_planner import build_greedy_plan  # noqa: E402
 
 INPUT = os.path.normpath(os.path.join(ROOT, "data", "examples", "input.json"))
 
@@ -29,7 +29,7 @@ def _problem_with_two_loaders():
 
 
 def _plan(problem):
-    return build_plan(problem, engine="swgi")
+    return build_greedy_plan(problem)
 
 
 def test_snapshot_carries_meta(tmp_path):
@@ -39,14 +39,14 @@ def test_snapshot_carries_meta(tmp_path):
         str(target),
         problem,
         _plan(problem),
-        engine="swgi",
+        engine="greedy",
         issued_at_utc="2026-12-02T00:00:00+12:00",
     )
     assert appended is True
     version = store["versions"][-1]
     meta = version["meta"]
     assert meta["zone"] == problem.meta["zone"]
-    assert meta["engine"] == "swgi"
+    assert meta["engine"] == "greedy"
     assert meta["seed"] is None
     assert meta["graph_version"] == version["graph_version"]
 
@@ -58,7 +58,7 @@ def test_failed_replace_keeps_previous_snapshot_and_no_temp_file(tmp_path, monke
         str(target),
         problem,
         _plan(problem),
-        engine="swgi",
+        engine="greedy",
         issued_at_utc="2026-12-02T00:00:00+12:00",
     )
     before = target.read_bytes()
@@ -75,7 +75,7 @@ def test_failed_replace_keeps_previous_snapshot_and_no_temp_file(tmp_path, monke
             str(target),
             other,
             _plan(other),
-            engine="swgi",
+            engine="greedy",
             issued_at_utc="2026-12-02T01:00:00+12:00",
         )
 

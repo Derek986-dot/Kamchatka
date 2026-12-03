@@ -18,8 +18,8 @@ sys.path.insert(0, ROOT)
 from shiftplan.analytics import gps  # noqa: E402
 from shiftplan.analytics.compare import compare_plan  # noqa: E402
 from shiftplan.domain.model import Problem  # noqa: E402
-from shiftplan.plan import build_plan  # noqa: E402
 from shiftplan.services import excel as xlsx_io  # noqa: E402
+from tests.support.greedy_planner import build_greedy_plan  # noqa: E402
 
 INPUT = os.path.normpath(os.path.join(ROOT, "data", "examples", "input.json"))
 
@@ -43,8 +43,8 @@ def _with(path, value):
     return data
 
 
-def _plan(data, engine="swgi"):
-    return build_plan(Problem(data), engine=engine)
+def _plan(data):
+    return build_greedy_plan(Problem(data))
 
 
 # ------------------------------------------------------------------ план
@@ -275,7 +275,7 @@ def test_cli_bad_json_is_clean(tmp_path, capsys):
 
     bad = tmp_path / "bad.json"
     bad.write_text("{not json", encoding="utf-8")
-    rc = cli.main([str(bad), str(tmp_path / "out.json"), "--engine", "swgi"])
+    rc = cli.main([str(bad), str(tmp_path / "out.json")])
     assert rc == 2
     assert "ошибка" in capsys.readouterr().err
 

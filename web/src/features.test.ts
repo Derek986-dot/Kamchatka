@@ -120,23 +120,23 @@ describe("planner signatures", () => {
       contractorId: "mup",
       bbox: [158.6, 53, 158.72, 53.06],
       snow: 8,
-      engine: "swgi",
+      engine: "hgs",
       shiftStart: "2026-11-24T08:00",
     });
     const fromStrings = draftSignature(
       "mup",
       ["158.600", "53.000", "158.72", "53.060"],
       8,
-      "swgi",
+      "hgs",
       "2026-11-24T08:00",
     );
     expect(fromStrings).toBe(fromNumbers);
   });
 
   it("changes when snow or time changes", () => {
-    const base = draftSignature("mup", ["158.6", "53", "158.72", "53.06"], 8, "swgi", "2026-11-24T08:00");
-    const moreSnow = draftSignature("mup", ["158.6", "53", "158.72", "53.06"], 20, "swgi", "2026-11-24T08:00");
-    const laterShift = draftSignature("mup", ["158.6", "53", "158.72", "53.06"], 8, "swgi", "2026-11-24T20:00");
+    const base = draftSignature("mup", ["158.6", "53", "158.72", "53.06"], 8, "hgs", "2026-11-24T08:00");
+    const moreSnow = draftSignature("mup", ["158.6", "53", "158.72", "53.06"], 20, "hgs", "2026-11-24T08:00");
+    const laterShift = draftSignature("mup", ["158.6", "53", "158.72", "53.06"], 8, "hgs", "2026-11-24T20:00");
     expect(base).not.toBe(moreSnow);
     expect(base).not.toBe(laterShift);
   });

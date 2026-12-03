@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Benchmark the plan engines (T2.9).
 
-Runs ``build_plan`` for each engine on the committed example inputs and prints a
-wall-time / objective table. HGS is optional: if the binary is missing the row is
-marked ``unavailable`` and the script still succeeds because SWGI always runs.
+Runs ``build_plan`` on the committed example inputs and prints a
+wall-time / objective table. HGS is the only engine; if the binary is missing
+the row is marked ``unavailable`` and the script still succeeds.
 
 Usage::
 
@@ -107,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     rows: list[tuple[str, dict]] = []
     for path in inputs:
         source = path.name
-        for engine in ("swgi", "hgs"):
+        for engine in ("hgs",):
             rows.append((source, bench_one(path, engine, args.repeat)))
 
     header = f"{'input':<32} | {'engine':>11} | {'wall_s':>8} | {'makespan_s':>11} | {'loaded_m3':>12} | status"

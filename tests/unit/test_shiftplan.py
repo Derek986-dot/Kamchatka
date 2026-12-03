@@ -21,6 +21,7 @@ from shiftplan.domain.model import Problem, load_problem  # noqa: E402
 from shiftplan.domain.plows import build_tasks  # noqa: E402
 from shiftplan.domain.router import Router  # noqa: E402
 from shiftplan.plan import build_plan  # noqa: E402
+from tests.support.greedy_planner import build_greedy_plan  # noqa: E402
 
 DATA = os.path.normpath(os.path.join(ROOT, "data", "examples"))
 INPUT = os.path.join(DATA, "input.json")
@@ -35,9 +36,9 @@ def problem():
 
 @pytest.fixture(scope="module")
 def plan(problem):
-    # Инварианты плана не зависят от движка: без HGS используем SWGI,
-    # чтобы прогон был зелёным «из коробки».
-    return build_plan(problem, engine="swgi")
+    # Инварианты плана не зависят от движка: берём детерминированный
+    # планировщик, чтобы прогон был зелёным без бинарника HGS.
+    return build_greedy_plan(problem)
 
 
 # ---------------------------------------------------------------- model/routing

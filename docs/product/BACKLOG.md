@@ -28,7 +28,7 @@
 | MAP-10 | Карта | M5 | P1 | done | Regression-тесты карты и GPS | MAP-03,04,05,07 | F-23 |
 | ALG-01 | Алгоритм | M0 | P1 | done | Модель задачи, KPI и ограничения | — | — |
 | ALG-02 | Алгоритм | M1 | P2 | done | Семантика `truck.shift_end_s` | ALG-01 | T-17, F-21 |
-| ALG-03 | Алгоритм | M2 | P0 | done | Тесты без HGS (fixture/marker/swgi) | — | T-03, F-03 |
+| ALG-03 | Алгоритм | M2 | P0 | done | Тесты без HGS (fixture/marker/greedy helper) | — | T-03, F-03 |
 | ALG-04 | Алгоритм | M2 | P0 | done | Совместимость Python 3.10 (`Z`-время) | — | T-04, F-04 |
 | ALG-05 | Алгоритм | M3 | P1 | done | Excel roundtrip сохраняет калибровку | ALG-03 | T-06, F-07 |
 | ALG-06 | Алгоритм | M3 | P1 | done | Параметризовать target edges в simulate | ALG-01 | T-07, F-08 |
@@ -44,7 +44,7 @@
 | ALG-16 | Алгоритм | M5 | P1 | done | Кандидат калибровки: сформировать/одобрить/откатить | ALG-14, ALG-15 | F-23 |
 | ALG-17 | Алгоритм | M4 | P1 | done | CLI и API операторского цикла end-to-end | ALG-13…16 | F-23 |
 | ALG-18 | Алгоритм | M4 | P1 | done | Edge policy: веса, скипы и формат | ALG-17 | F-23 |
-| ALG-19 | Алгоритм | M4 | P1 | done | Router/SWGI/HGS: cost vs duration и веса задач | ALG-18 | F-23 |
+| ALG-19 | Алгоритм | M4 | P1 | done | Router/HGS: cost vs duration и веса задач | ALG-18 | F-23 |
 | ALG-20 | Алгоритм | M5 | P1 | done | Обучение edge policy по подтверждённым событиям | ALG-18, ALG-19 | F-23 |
 | WEB-01 | Сайт | M0 | P1 | done | Пользовательские сценарии, роли, приёмка | — | — |
 | WEB-02 | Сайт | M1 | P1 | todo | UX/дизайн диспетчерской и city-map | WEB-01 | — |
@@ -199,14 +199,15 @@
   смены (или поле удалено и задокументировано).
 - **Проверка:** тест на ранний конец смены.
 
-### ALG-03 — Тесты без HGS (fixture/marker/swgi)
+### ALG-03 — Тесты без HGS (fixture/marker/greedy helper)
 - **Этап:** M2 · **Pri:** P0 · **Статус:** todo · **Зависит:** —
 - **Findings:** T-03, F-03
-- **Файлы:** `backend/shiftplan/tests/conftest.py`, `test_shiftplan.py`,
-  `test_hgs_engine.py`, `test_snapshot.py`
+- **Файлы:** `tests/conftest.py`, `test_shiftplan.py`,
+  `test_hgs_engine.py`, `test_snapshot.py`, `tests/support/greedy_planner.py`
 - **Цель:** проект проверяется «из коробки» без C++ бинарника.
 - **Шаги:** session-fixture `hgs_binary` (skip с сообщением); маркер `requires_hgs`;
-  инвариантные тесты на `engine="swgi"`; `test_default_engine_is_hgs` — skip без бинарника.
+  инвариантные тесты через тестовый `build_greedy_plan` (не продакшен-движок) поддержка
+  сравнения без HGS.
 - **Acceptance:** без HGS `pytest -q` → 0 failed/errors; с HGS → зелёный;
   `-m "not requires_hgs"` зелёный.
 - **Проверка:** прогон в окружении без `backend/hgs/core/build/hgs[.exe]`.
@@ -274,7 +275,7 @@
 - **Файлы:** `backend/hgs/core/hgs.cpp`, `hgs_plows.py`, `tests/test_hgs_engine.py`
 - **Цель:** HGS не возвращает «успех» с пустыми маршрутами и не падает `KeyError`.
 - **Шаги:** валидировать `time_limit_s > 0`; оборачивать `svc_by_tid` в
-  `HgsValidationError`; benchmark качества HGS vs SWGI на фикстуре.
+  `HgsValidationError`; benchmark качества HGS на фикстуре.
 - **Acceptance:** negative-тест `--hgs-time-limit 0` даёт понятную ошибку; decode
   не бросает `KeyError`; отчёт сравнения движков.
 - **Проверка:** тесты на нулевой лимит и битый выход.
@@ -555,7 +556,7 @@ _Обновлено: развёрнутая карточка (что/как/пр
 ```bat
 cd backend\shiftplan
 python -m shiftplan.cli ..\..\out\input_city.json out\plan.json ^
-  --snapshot out\snap.json --engine swgi
+  --snapshot out\snap.json --engine hgs
 :: ожидаемо: plan.json и snap.json, validate_store ok
 ```
 
@@ -709,7 +710,7 @@ python backend\city_map.py data\maps\graph_city_data.js ^
   data\examples\city_map_scenario_smoke.json out\input_city.json ^
   --signals data\maps\signals_osm.js --diag out\diag.json
 cd backend\shiftplan
-python -m shiftplan.cli ..\..\out\input_city.json out\plan.json --engine swgi
+python -m shiftplan.cli ..\..\out\input_city.json out\plan.json --engine hgs
 ```
 
 ### Чеклист
@@ -1342,7 +1343,7 @@ _Обновлено: развёрнутая карточка (что/как/пр
 |---|---|---|
 | Product/Lead | Discovery, приоритеты, приёмка, релиз | все |
 | Map engineer | граф, геометрия, city-адаптер, GPS | Карта |
-| Algorithm engineer | HGS/SWGI, погрузка, калибровка, Excel | Алгоритм |
+| Algorithm engineer | HGS, погрузка, калибровка, Excel | Алгоритм |
 | Frontend/API engineer | UI, HTTP API, производительность UI | Сайт |
 | QA | regression/perf/acceptance, CI-зелёный | все |
 | DevOps | репозиторий, CI, секреты, релиз | Сайт/инфра |

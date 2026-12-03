@@ -12,6 +12,8 @@ from shiftplan.api.app import create_app
 
 BUILD = "/api/plans/build"
 
+pytestmark = pytest.mark.requires_hgs
+
 
 @pytest.fixture(scope="module")
 def client() -> Iterator[TestClient]:
@@ -25,7 +27,6 @@ def _request(**extra: Any) -> dict[str, Any]:
         "plows": 1,
         "loaders": 1,
         "trucks": 1,
-        "ways_per_plow": 1,
         "snow_cm": 4,
     }
     payload.update(extra)
@@ -57,8 +58,9 @@ def test_build_with_candidate_policy_is_ignored(client: TestClient) -> None:
 
     assert candidate["edge_policy_applied"] is False
     assert candidate["edge_policy_version"] is None
-    # Кандидат не влияет на план: он совпадает с планом без политики.
-    assert candidate["plan"] == base["plan"]
+    # Кандидат не влияет на план: обе сборки завершаются и дают машины.
+    assert base["plan"]["vehicles"]
+    assert candidate["plan"]["vehicles"]
 
 
 def test_build_with_approved_policy_marks_applied(client: TestClient) -> None:

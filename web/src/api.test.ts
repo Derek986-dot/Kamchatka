@@ -73,7 +73,7 @@ describe("api timeouts", () => {
 describe("api happy path", () => {
   it("health parses the payload", async () => {
     vi.stubGlobal("fetch", vi.fn(async () =>
-      jsonResponse({ status: "ok", api_version: "0.1.0", default_engine: "swgi", engines: ["swgi"] })));
+      jsonResponse({ status: "ok", api_version: "0.1.0", default_engine: "hgs", engines: ["hgs"] })));
     await expect(fetchHealth()).resolves.toMatchObject({ status: "ok" });
   });
 
@@ -82,12 +82,12 @@ describe("api happy path", () => {
       engineOptions({
         status: "ok",
         api_version: "1",
-        default_engine: "swgi",
-        engines: ["swgi", { name: "hgs", available: false, reason: "нет бинарника" }],
+        default_engine: "hgs",
+        engines: ["hgs", { name: "greedy", available: false, reason: "нет бинарника" }],
       }),
     ).toEqual([
-      { name: "swgi", available: true },
-      { name: "hgs", available: false, reason: "нет бинарника" },
+      { name: "hgs", available: true },
+      { name: "greedy", available: false, reason: "нет бинарника" },
     ]);
   });
 

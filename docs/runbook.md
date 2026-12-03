@@ -53,7 +53,6 @@ uv sync --all-extras
 | `docs-check` | висячие ссылки на файлы (`scripts/check_docs_refs.py`) |
 | `secrets-check` | проверка секретов |
 | `e2e` | `node tests/e2e/browser_scenarios.cjs` |
-| `demo-regen` | перегенерация демо-данных |
 | `deadcode` | `vulture` |
 | `hooks` | `pre-commit install` |
 
@@ -81,21 +80,20 @@ uv run poe test-all
 Результат — `native/hgs/build/hgs[.exe]` и `BUILD_INFO.json`.
 
 Если HGS не собран, `engine=hgs` в API возвращает `422`, а CLI — понятную
-ошибку; молчаливого отката на SWGI нет. Для локального расчёта без HGS
-явно выбирайте `--engine swgi`.
+ошибку; молчаливого отката нет — HGS единственный движок.
 
 ## 5. HTTP API и SPA
 
 ```bat
 uv run poe run
 :: или
-python -m shiftplan.cli serve --host 127.0.0.1 --port 8080 --engine swgi
+python -m shiftplan.cli serve --host 127.0.0.1 --port 8080
 ```
 
 - API: `http://127.0.0.1:8080/api/health` (контракт — [`api.md`](api.md)).
 - Собранная SPA: `http://127.0.0.1:8080/` (сервер отдаёт `web/dist`;
   если SPA не собрана — `503` с подсказкой).
-- Движок по умолчанию — `swgi`; `SNEGOPLAN_DEFAULT_ENGINE` переопределяет.
+- Движок — `hgs` (единственный); `SNEGOPLAN_DEFAULT_ENGINE` принимает только `hgs`.
 - Сервер слушает только localhost; наружу не выставлять
   (см. [`adr/0003-localhost-deployment.md`](adr/0003-localhost-deployment.md)).
 
@@ -140,8 +138,8 @@ uv run poe e2e
   запущенного приложения (тогда backend поднимать отдельно).
 
 Проверки: загрузка `.app` и бренда, `canvas.maplibregl-canvas` и слой
-`routes-line`, список подрядчиков из `/api/contractors`, селектор движков
-`swgi`/`hgs`, пустой старт, успешная сборка (`.timeline-row` > 0), отрисованные
+`routes-line`, список подрядчиков из `/api/contractors`, статическое поле
+движка `HGS`, пустой старт, успешная сборка (`.timeline-row` > 0), отрисованные
 маршруты, активный плейбек, отсутствие `console.error`. Скрипт печатает
 `PASS/FAIL` по каждому пункту и итог `N/M checks passed`.
 
@@ -217,8 +215,9 @@ node tests/e2e/browser_scenarios.cjs
 - **`analytics/web.py`** (операторский дашборд) — отдельный пилот на stdlib
   `http.server`; продуктовый API — FastAPI в `src/shiftplan/api/`.
 - **Демо-артефакты** `data/examples/demo_plan_city.json` и
-  `demo_gps_city.json` воспроизводятся `poe demo-regen`; см.
-  [`data.md`](data.md) §7 и [`adr/0006-large-data.md`](adr/0006-large-data.md).
+  `demo_gps_city.json` — статические закоммиченные фикстуры для
+  `/api/plans/demo` и `/api/analytics/demo`; их SWGI-генератор удалён вместе
+  с движком, см. [`data.md`](data.md) §7 и [`adr/0006-large-data.md`](adr/0006-large-data.md).
 - **`fetch_tiles.py` / `fetch_city_map.py`** — сетевые скрипты без
   smoke-тестов (сеть не замокана); запускать осознанно.
 - **Семафор расчётов** жёстко равен 2 (`services/api_logic.PLAN_SEMAPHORE`);

@@ -83,7 +83,6 @@ docs-check = "python scripts/check_docs_refs.py"
 secrets-check = "python scripts/secrets_check.py"
 
 e2e = "node tests/e2e/browser_scenarios.cjs"
-demo-regen = "python -m shiftplan.services.demo regen"
 deadcode = "vulture src vulture_whitelist.py"
 hooks = "pre-commit install"
 

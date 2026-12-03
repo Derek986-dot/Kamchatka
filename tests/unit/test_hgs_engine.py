@@ -65,7 +65,7 @@ def test_resolve_binary_explicit_and_env(tmp_path, monkeypatch):
 
 
 def test_missing_binary_is_clear_error(monkeypatch, tmp_path):
-    """Пропавший бинарник -> понятная ошибка, без stub и отката на SWGI."""
+    """Пропавший бинарник -> понятная ошибка, без подмены и отката."""
     monkeypatch.delenv(ENV_VAR, raising=False)
     monkeypatch.setenv("PATH", str(tmp_path))  # PATH не выдаст hgs
     with pytest.raises(HgsBinaryNotFoundError) as ei:
@@ -76,15 +76,6 @@ def test_missing_binary_is_clear_error(monkeypatch, tmp_path):
     problem = _demo_problem()
     with pytest.raises(HgsBinaryNotFoundError):
         build_plan(problem, engine="hgs", hgs_binary=str(tmp_path / "no-such-hgs.exe"))
-
-
-def test_swgi_explicit_needs_no_binary(monkeypatch, tmp_path):
-    """SWGI доступен явно и не требует бинарника."""
-    monkeypatch.delenv(ENV_VAR, raising=False)
-    monkeypatch.setenv("PATH", str(tmp_path))
-    problem = _demo_problem()
-    plan = build_plan(problem, engine="swgi")
-    assert plan["metrics"]["total"]["windrows"] > 0
 
 
 @pytest.mark.requires_hgs

@@ -13,11 +13,10 @@ UTC-границы шкалы, машины, движок (build ID HGS, seed, �
 сохраняются. Вход обязан задавать meta.scale_start_utc (ISO 8601 со
 смещением) — явное начало шкалы планирования.
 
-Движок плугов -- реальный HGS (по умолчанию): бинарник разрешается явно
-(--hgs PATH), переменной окружения SHIFTPLAN_HGS, поиском в PATH или
-стандартным путём сборки backend/hgs/core/build/hgs[.exe]; без бинарника -- понятная
-ошибка, без заглушек и автоматического отката. Детерминированный SWGI
-доступен явно: --engine swgi.
+Движок плугов -- реальный HGS (единственный движок): бинарник разрешается
+явно (--hgs PATH), переменной окружения SHIFTPLAN_HGS, поиском в PATH или
+стандартным путём сборки backend/hgs/core/build/hgs[.exe]; без бинарника --
+понятная ошибка, без заглушек и автоматического отката.
 """
 
 import argparse
@@ -143,7 +142,7 @@ def _serve(argv):
         "--engine",
         choices=ENGINES,
         default=None,
-        help="движок по умолчанию для /api/plan (swgi работает без HGS)",
+        help="движок по умолчанию для /api/plan (единственный: hgs)",
     )
     parser.add_argument(
         "--reload", action="store_true", help="перезагрузка при изменении кода (для разработки)"
@@ -210,7 +209,7 @@ def main(argv=None):
     ap.add_argument("output", help="куда записать план JSON")
     ap.add_argument(
         "--engine",
-        choices=["hgs", "swgi"],
+        choices=["hgs"],
         default="hgs",
         help="движок маршрутизации плугов (по умолчанию hgs)",
     )

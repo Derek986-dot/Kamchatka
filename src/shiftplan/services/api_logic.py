@@ -46,8 +46,8 @@ TILE_CACHE_MAX_PER_DIR = 5000
 MAX_FULL_GRAPH_BYTES = 8 * 1024 * 1024
 # Ограничение одновременных тяжёлых расчётов (замена legacy PLAN_SEMAPHORE).
 PLAN_SEMAPHORE = threading.BoundedSemaphore(2)
-ENGINES = ("swgi", "hgs")
-DEFAULT_ENGINE = "swgi"
+ENGINES = ("hgs",)
+DEFAULT_ENGINE = "hgs"
 
 
 def _inside(root, path):
@@ -73,13 +73,6 @@ class ApiError(Exception):
 def _city_adapter():
     """Ленивая загрузка канонического адаптера городской карты."""
     from shiftplan.domain import city_map as module
-
-    return module
-
-
-def _demo_generator():
-    """Ленивая загрузка канонического генератора демо-маршрутов (T3.5)."""
-    from shiftplan.services import demo as module
 
     return module
 
@@ -400,15 +393,14 @@ def _plan_from_payload(payload, default_engine=DEFAULT_ENGINE):
     options = payload.get("options") or {}
     if not isinstance(options, dict):
         raise ApiError(400, "options должен быть объектом")
+    hgs_path = _hgs_binary_option(options.get("hgs"))
     hgs = _hgs_info()
     if engine == "hgs" and not hgs["available"]:
         raise ApiError(
             422,
-            "HGS не собран. Соберите native/hgs (см. docs/algorithms/hgs.md) "
-            "или используйте engine=swgi.",
+            "HGS не собран. Соберите native/hgs (см. docs/algorithms/hgs.md).",
             {"hgs": hgs},
         )
-    hgs_path = _hgs_binary_option(options.get("hgs"))
     edge_policy = payload.get("edge_policy")
     if edge_policy is not None:
         if not isinstance(edge_policy, dict):
@@ -511,7 +503,6 @@ def _build_demo_plan(payload):
         raise ApiError(404, "файл графа не найден")
     graph = _load_graph_cached(graph_path)
 
-    generator = _demo_generator()
     snow_cm = payload.get("snow_cm", 8)
     if isinstance(snow_cm, bool) or not isinstance(snow_cm, (int, float)):
         raise ApiError(400, "snow_cm: ожидается число (см)")
@@ -531,70 +522,37 @@ def _build_demo_plan(payload):
     # T3.2: loaders=0 — невалидный запрос (HTTP 400), а не 422 из недр движка.
     loaders = count("loaders", 2, 1, 50)
     trucks = count("trucks", 4, 1, 200)
-    ways_per_plow = count("ways_per_plow", 4, 1, 20)
 
-    if engine == "hgs":
-        hgs = _hgs_info()
-        if not hgs["available"]:
-            raise ApiError(
-                422,
-                "HGS не собран. Соберите native/hgs (см. docs/algorithms/hgs.md) "
-                "или используйте engine=swgi.",
-                {"hgs": hgs},
-            )
-        # W4: радиус-диск вокруг базы (растёт до набора улиц) вместо legacy-версии,
-        # которая на полном ядре уходила в квадратичную симуляцию погрузки.
-        from shiftplan.services.hgs_district import (
-            HgsDistrictConfig,
-            UnsupportedParameterError,
-            build_district_demo,
+    hgs = _hgs_info()
+    if not hgs["available"]:
+        raise ApiError(
+            422,
+            "HGS не собран. Соберите native/hgs (см. docs/algorithms/hgs.md).",
+            {"hgs": hgs},
         )
-
-        try:
-            config = HgsDistrictConfig(  # pyright: ignore[reportCallIssue]
-                plows=plows,
-                loaders=loaders,
-                trucks=trucks,
-                district=tuple(bbox),
-                snow_cm=snow_cm,
-                shift_start=payload.get("shift_start"),
-                edge_policy=active_policy,
-            )
-            result = build_district_demo(graph, contractor, config=config, payload=payload)
-            result["edge_policy_applied"] = policy_applied
-            result["edge_policy_version"] = policy_version
-            return result
-        except UnsupportedParameterError as error:
-            raise ApiError(400, str(error)) from None
-        except ValueError as error:
-            raise ApiError(422, f"HGS не смог построить план: {error}") from None
+    # W4: радиус-диск вокруг базы (растёт до набора улиц) вместо legacy-версии,
+    # которая на полном ядре уходила в квадратичную симуляцию погрузки.
+    from shiftplan.services.hgs_district import (
+        HgsDistrictConfig,
+        UnsupportedParameterError,
+        build_district_demo,
+    )
 
     try:
-        plan = generator.build_plan(
-            graph,
-            plows,
-            loaders,
-            trucks,
-            ways_per_plow,
-            bbox=bbox,
+        config = HgsDistrictConfig(  # pyright: ignore[reportCallIssue]
+            plows=plows,
+            loaders=loaders,
+            trucks=trucks,
+            district=tuple(bbox),  # type: ignore[arg-type]
             snow_cm=snow_cm,
+            shift_start=payload.get("shift_start"),
             edge_policy=active_policy,
         )
-        analytics = generator.build_analytics(
-            generator.Router(graph, active_policy), plan["vehicles"]
-        )
-    except SystemExit as error:
-        raise ApiError(422, str(error)) from None
-    except (KeyError, ValueError) as error:
-        raise ApiError(400, f"не удалось построить план: {error}") from None
-
-    return {
-        "ok": True,
-        "engine": "swgi",
-        "contractor": contractor,
-        "bbox": bbox,
-        "plan": plan,
-        "analytics": analytics,
-        "edge_policy_applied": policy_applied,
-        "edge_policy_version": policy_version,
-    }
+        result = build_district_demo(graph, contractor, config=config, payload=payload)
+        result["edge_policy_applied"] = policy_applied
+        result["edge_policy_version"] = policy_version
+        return result
+    except UnsupportedParameterError as error:
+        raise ApiError(400, str(error)) from None
+    except ValueError as error:
+        raise ApiError(422, f"HGS не смог построить план: {error}") from None

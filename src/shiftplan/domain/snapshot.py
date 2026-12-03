@@ -323,16 +323,14 @@ def build_version(
             else DEFAULT_TIME_LIMIT_S,
             "time_profile": dict(HGS_PARAMS),
         }
-    elif engine == "swgi":
+    else:
         engine_info = {
-            "name": "swgi",
+            "name": engine,
             "hgs_build_id": None,
             "seed": None,
             "time_limit_s": None,
             "time_profile": {"deterministic": True},
         }
-    else:  # pragma: no cover - CLI ограничивает choices
-        raise SnapshotError(f"неизвестный движок: {engine!r}")
 
     steps = steps_from_plan(plan, graph["edges"], scale_start)
     if prev_version is None:

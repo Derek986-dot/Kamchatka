@@ -39,6 +39,7 @@ from shiftplan.domain.snapshot import (  # noqa: E402
 )
 from shiftplan.engines.hgs_cpp import HgsBinaryNotFoundError, resolve_hgs_binary  # noqa: E402
 from shiftplan.plan import build_plan  # noqa: E402
+from tests.support.greedy_planner import build_greedy_plan  # noqa: E402
 
 DATA = os.path.normpath(os.path.join(ROOT, "data", "examples"))
 INPUT = os.path.join(DATA, "input.json")
@@ -60,12 +61,19 @@ def _demo_problem():
 
 
 @pytest.fixture(scope="module")
-def swgi_plan():
-    return build_plan(_demo_problem(), engine="swgi")
+def greedy_plan():
+    return build_greedy_plan(_demo_problem())
 
 
 def _issue(
-    tmp_path, problem, plan, *, engine="swgi", issued=ISSUED_1, hgs_time_limit_s=None, hgs_seed=None
+    tmp_path,
+    problem,
+    plan,
+    *,
+    engine="greedy",
+    issued=ISSUED_1,
+    hgs_time_limit_s=None,
+    hgs_seed=None,
 ):
     path = str(tmp_path / "snapshot.json")
     store, appended = issue_snapshot(
@@ -159,13 +167,13 @@ def test_travel_path_restores_exact_edges_with_parallel_edges():
     assert (t, path, edges) == (0.0, [1], [])  # вырожденный путь
 
 
-def test_timeline_travel_legs_have_connected_edge_ids(swgi_plan):
+def test_timeline_travel_legs_have_connected_edge_ids(greedy_plan):
     """edge_ids ног движения образуют непрерывный путь from_node -> to_node,
     и каждое ребро существует во входном графе (проверка всех типов машин)."""
     problem = _demo_problem()
     edge_by_id = problem.edge_by_id
     seen_classes = set()
-    for veh in swgi_plan["vehicles"]:
+    for veh in greedy_plan["vehicles"]:
         seen_classes.add(veh["class"])
         for leg in veh["timeline"]:
             if leg["kind"] != "travel":
@@ -184,18 +192,18 @@ def test_timeline_travel_legs_have_connected_edge_ids(swgi_plan):
     assert seen_classes == {"plow", "loader", "truck"}
 
 
-def test_stationary_legs_keep_place_node(swgi_plan):
+def test_stationary_legs_keep_place_node(greedy_plan):
     """Стационарные сегменты (wait/load/dump) сохраняют ID места (point_node)."""
-    for veh in swgi_plan["vehicles"]:
+    for veh in greedy_plan["vehicles"]:
         for leg in veh["timeline"]:
             if leg["kind"] in ("wait", "load", "dump"):
                 assert isinstance(leg.get("point_node"), int), (veh["id"], leg)
 
 
 # ------------------------------------------------------ обязательное содержимое
-def test_snapshot_required_fields(tmp_path, swgi_plan):
+def test_snapshot_required_fields(tmp_path, greedy_plan):
     problem = _demo_problem()
-    _, store, _ = _issue(tmp_path, problem, swgi_plan)
+    _, store, _ = _issue(tmp_path, problem, greedy_plan)
     assert validate_store(store)
     assert store["zone"] == "kamchatka-demo"
     graph_ver = graph_fingerprint(problem)
@@ -219,8 +227,8 @@ def test_snapshot_required_fields(tmp_path, swgi_plan):
     } | {t["id"] for t in problem.trucks}
 
 
-def test_snapshot_time_scale_and_utc_boundaries(tmp_path, swgi_plan):
-    _, store, _ = _issue(tmp_path, _demo_problem(), swgi_plan)
+def test_snapshot_time_scale_and_utc_boundaries(tmp_path, greedy_plan):
+    _, store, _ = _issue(tmp_path, _demo_problem(), greedy_plan)
     ver = store["versions"][0]
     scale = datetime.fromisoformat("2026-11-23T00:00:00+12:00")
     assert ver["time"]["scale"] == {
@@ -244,10 +252,10 @@ def test_snapshot_time_scale_and_utc_boundaries(tmp_path, swgi_plan):
         assert step["start_utc"] == expect
 
 
-def test_snapshot_engine_swgi(tmp_path, swgi_plan):
-    _, store, _ = _issue(tmp_path, _demo_problem(), swgi_plan)
+def test_snapshot_engine_greedy(tmp_path, greedy_plan):
+    _, store, _ = _issue(tmp_path, _demo_problem(), greedy_plan)
     engine = store["versions"][0]["engine"]
-    assert engine["name"] == "swgi"
+    assert engine["name"] == "greedy"
     assert engine["hgs_build_id"] is None
     assert engine["time_profile"] == {"deterministic": True}
 
@@ -273,20 +281,20 @@ def test_snapshot_engine_hgs_build_seed_limit(tmp_path):
 def test_snapshot_requires_scale_start(tmp_path):
     problem = _demo_problem()
     del problem.meta["scale_start_utc"]
-    plan = build_plan(problem, engine="swgi")
+    plan = build_greedy_plan(problem)
     with pytest.raises(SnapshotError, match="scale_start_utc"):
         issue_snapshot(
-            str(tmp_path / "s.json"), problem, plan, engine="swgi", issued_at_utc=ISSUED_1
+            str(tmp_path / "s.json"), problem, plan, engine="greedy", issued_at_utc=ISSUED_1
         )
 
 
 def test_snapshot_bad_scale_start_rejected(tmp_path):
     problem = _demo_problem()
     problem.meta["scale_start_utc"] = "2026-11-23"  # без смещения
-    plan = build_plan(problem, engine="swgi")
+    plan = build_greedy_plan(problem)
     with pytest.raises(SnapshotError):
         issue_snapshot(
-            str(tmp_path / "s.json"), problem, plan, engine="swgi", issued_at_utc=ISSUED_1
+            str(tmp_path / "s.json"), problem, plan, engine="greedy", issued_at_utc=ISSUED_1
         )
 
 
@@ -302,9 +310,7 @@ def test_snapshot_contains_edge_geometry_and_accepts_legacy_graph(tmp_path):
     # Historic stores omitted geometry/schema metadata; continue to accept them.
     store = new_store(
         problem,
-        build_version(
-            problem, build_plan(problem, engine="swgi"), engine="swgi", issued_at_utc=ISSUED_1
-        ),
+        build_version(problem, build_greedy_plan(problem), engine="greedy", issued_at_utc=ISSUED_1),
     )
     store["graph"].pop("graph_schema_version")
     for edge in store["graph"]["edges"]:
@@ -313,14 +319,14 @@ def test_snapshot_contains_edge_geometry_and_accepts_legacy_graph(tmp_path):
 
 
 # ------------------------------------------------------ шаги
-def test_steps_structure_and_unique_ids(tmp_path, swgi_plan):
-    _, store, _ = _issue(tmp_path, _demo_problem(), swgi_plan)
+def test_steps_structure_and_unique_ids(tmp_path, greedy_plan):
+    _, store, _ = _issue(tmp_path, _demo_problem(), greedy_plan)
     ver = store["versions"][0]
     step_ids = [s["step_id"] for s in ver["steps"]]
     assert len(step_ids) == len(set(step_ids))
     edge_by_id = {e["id"]: e for e in store["graph"]["edges"]}
     work_seen = 0
-    for veh_group in (swgi_plan["vehicles"],):
+    for veh_group in (greedy_plan["vehicles"],):
         for veh in veh_group:
             veh_steps = [s for s in ver["steps"] if s["vehicle_id"] == veh["id"]]
             assert [s["order"] for s in veh_steps] == list(range(len(veh_steps)))
@@ -341,12 +347,12 @@ def test_steps_structure_and_unique_ids(tmp_path, swgi_plan):
             assert s["edge_ids"]
         else:
             assert s["place"] and isinstance(s["place"]["node"], int)
-    assert work_seen == len(swgi_plan["windrows"])
+    assert work_seen == len(greedy_plan["windrows"])
 
 
-def test_repeated_passes_have_distinct_ids(tmp_path, swgi_plan):
+def test_repeated_passes_have_distinct_ids(tmp_path, greedy_plan):
     """Многопроходные рёбра: каждый проход -- свой task_id и свой шаг."""
-    _, store, _ = _issue(tmp_path, _demo_problem(), swgi_plan)
+    _, store, _ = _issue(tmp_path, _demo_problem(), greedy_plan)
     ver = store["versions"][0]
     by_task = {}
     for s in ver["steps"]:
@@ -364,8 +370,8 @@ def test_repeated_passes_have_distinct_ids(tmp_path, swgi_plan):
         assert passes == set(range(len(passes)))
 
 
-def test_unreachable_edges_have_no_steps(tmp_path, swgi_plan):
-    _, store, _ = _issue(tmp_path, _demo_problem(), swgi_plan)
+def test_unreachable_edges_have_no_steps(tmp_path, greedy_plan):
+    _, store, _ = _issue(tmp_path, _demo_problem(), greedy_plan)
     ver = store["versions"][0]
     unreachable = {u["edge_id"] for u in ver["unreachable"]}
     assert {"N1", "N2"} <= unreachable
@@ -384,14 +390,14 @@ def _modified_problem(required_off=()):
     return problem
 
 
-def test_reissue_appends_version_and_keeps_history(tmp_path, swgi_plan):
+def test_reissue_appends_version_and_keeps_history(tmp_path, greedy_plan):
     problem = _demo_problem()
-    path, store, _ = _issue(tmp_path, problem, swgi_plan)
+    path, store, _ = _issue(tmp_path, problem, greedy_plan)
     v1 = copy.deepcopy(store["versions"][0])
 
     problem2 = _modified_problem(required_off=("J1", "J2"))
-    plan2 = build_plan(problem2, engine="swgi")
-    store, appended = issue_snapshot(path, problem2, plan2, engine="swgi", issued_at_utc=ISSUED_2)
+    plan2 = build_greedy_plan(problem2)
+    store, appended = issue_snapshot(path, problem2, plan2, engine="greedy", issued_at_utc=ISSUED_2)
     assert appended
     assert len(store["versions"]) == 2
     v1_new, v2 = store["versions"]
@@ -418,46 +424,56 @@ def test_reissue_appends_version_and_keeps_history(tmp_path, swgi_plan):
     assert validate_store(store)
 
 
-def test_reissue_idempotent(tmp_path, swgi_plan):
+def test_reissue_idempotent(tmp_path, greedy_plan):
     problem = _demo_problem()
-    path, store, _ = _issue(tmp_path, problem, swgi_plan)
+    path, store, _ = _issue(tmp_path, problem, greedy_plan)
     store2, appended = issue_snapshot(
-        path, problem, swgi_plan, engine="swgi", issued_at_utc=ISSUED_1
+        path, problem, greedy_plan, engine="greedy", issued_at_utc=ISSUED_1
     )
     assert not appended
     assert len(store2["versions"]) == 1
     assert store2 == store
 
 
-def test_reissue_rejects_other_graph(tmp_path, swgi_plan):
+def test_reissue_rejects_other_graph(tmp_path, greedy_plan):
     problem = _demo_problem()
-    path, _, _ = _issue(tmp_path, problem, swgi_plan)
+    path, _, _ = _issue(tmp_path, problem, greedy_plan)
     problem2 = _demo_problem()
     node3 = next(n for n in problem2.data["nodes"] if n["id"] == 3)
     node3["lon"], node3["lat"] = 158.9, 53.2  # геометрия узла изменилась
-    plan2 = build_plan(problem2, engine="swgi")
+    plan2 = build_greedy_plan(problem2)
     with pytest.raises(SnapshotError, match="версия графа"):
-        issue_snapshot(path, problem2, plan2, engine="swgi", issued_at_utc=ISSUED_2)
+        issue_snapshot(path, problem2, plan2, engine="greedy", issued_at_utc=ISSUED_2)
     # файл не пострадал
     with open(path, encoding="utf-8") as f:
         assert len(json.load(f)["versions"]) == 1
 
 
-def test_snapshot_plan_version_ignores_issue_time(tmp_path, swgi_plan):
+def test_snapshot_plan_version_ignores_issue_time(tmp_path, greedy_plan):
     """plan_version_id от содержимого: другое время выдачи -- тот же ID."""
     problem = _demo_problem()
-    v1 = build_version(problem, swgi_plan, engine="swgi", issued_at_utc=ISSUED_1)
-    v2 = build_version(problem, swgi_plan, engine="swgi", issued_at_utc=ISSUED_2)
+    v1 = build_version(problem, greedy_plan, engine="greedy", issued_at_utc=ISSUED_1)
+    v2 = build_version(problem, greedy_plan, engine="greedy", issued_at_utc=ISSUED_2)
     assert v1["plan_version_id"] == v2["plan_version_id"]
 
 
 # ------------------------------------------------------ Excel-вход и CLI
-def test_cli_snapshot_from_xlsx_swgi(tmp_path):
+@pytest.mark.requires_hgs
+def test_cli_snapshot_from_xlsx(tmp_path, hgs_binary):
     """Excel -> расчёт -> снимок: meta-ключи шкалы проходят через xlsx_io."""
     plan_out = str(tmp_path / "plan.json")
     snap_out = str(tmp_path / "snapshot.json")
     rc = cli.main(
-        [XLSX, plan_out, "--engine", "swgi", "--snapshot", snap_out, "--issued-at-utc", ISSUED_1]
+        [
+            XLSX,
+            plan_out,
+            "--hgs",
+            hgs_binary,
+            "--snapshot",
+            snap_out,
+            "--issued-at-utc",
+            ISSUED_1,
+        ]
     )
     assert rc == 0
     with open(snap_out, encoding="utf-8") as f:
@@ -520,8 +536,6 @@ def test_cli_snapshot_error_is_clean(tmp_path, capsys):
         [
             src,
             str(tmp_path / "plan.json"),
-            "--engine",
-            "swgi",
             "--snapshot",
             str(tmp_path / "s.json"),
         ]
@@ -530,7 +544,8 @@ def test_cli_snapshot_error_is_clean(tmp_path, capsys):
     assert "scale_start_utc" in capsys.readouterr().err
 
 
-def test_cli_snapshot_error_keeps_existing_outputs(tmp_path, capsys):
+@pytest.mark.requires_hgs
+def test_cli_snapshot_error_keeps_existing_outputs(tmp_path, capsys, hgs_binary):
     src = str(tmp_path / "input.json")
     with open(INPUT, encoding="utf-8") as f:
         data = json.load(f)
@@ -540,7 +555,7 @@ def test_cli_snapshot_error_keeps_existing_outputs(tmp_path, capsys):
     snapshot_path = tmp_path / "snapshot.json"
     plan_path.write_text("previous plan\n", encoding="utf-8")
     snapshot_path.write_text('{"store_schema":"unsupported"}\n', encoding="utf-8")
-    rc = cli.main([src, str(plan_path), "--engine", "swgi", "--snapshot", str(snapshot_path)])
+    rc = cli.main([src, str(plan_path), "--hgs", hgs_binary, "--snapshot", str(snapshot_path)])
     assert rc == 2
     assert plan_path.read_text(encoding="utf-8") == "previous plan\n"
     assert snapshot_path.read_text(encoding="utf-8") == '{"store_schema":"unsupported"}\n'
@@ -580,9 +595,9 @@ def test_minimal_example_valid():
         assert validate_store(json.load(f))
 
 
-def test_new_store_roundtrip(tmp_path, swgi_plan):
+def test_new_store_roundtrip(tmp_path, greedy_plan):
     problem = _demo_problem()
-    ver = build_version(problem, swgi_plan, engine="swgi", issued_at_utc=ISSUED_1)
+    ver = build_version(problem, greedy_plan, engine="greedy", issued_at_utc=ISSUED_1)
     store = new_store(problem, ver)
     path = str(tmp_path / "s.json")
     with open(path, "w", encoding="utf-8") as f:

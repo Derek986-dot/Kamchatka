@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@gravity-ui/uikit";
-import { ApiError, engineOptions, type Contractor, type EdgePolicy, type Health, type LonLatBbox } from "../api";
+import { ApiError, type Contractor, type EdgePolicy, type LonLatBbox } from "../api";
 import { classLabel, fmtDateTime, fmtDuration, planStats, plural, workStreets, type Vehicle } from "../demo";
 import { draftSignature, type PlannerBuildParams, type ShiftHistoryEntry } from "../params";
 import { policyEdgeCount } from "../policy";
@@ -9,7 +9,6 @@ type Phase = "idle" | "building" | "done" | "error";
 
 interface Props {
   contractors: Contractor[];
-  health: Health | null;
   vehicles: Vehicle[];
   shiftStart: string;
   initialBbox?: string[] | null;
@@ -54,7 +53,6 @@ const CITY_FULL_BBOX: string[] = ["158.453", "52.8895", "158.8332", "53.1771"];
 
 export function PlannerPanel({
   contractors,
-  health,
   vehicles,
   shiftStart,
   initialBbox,
@@ -81,19 +79,13 @@ export function PlannerPanel({
 }: Props) {
   const [contractorId, setContractorId] = useState(contractors[0]?.id ?? "");
   const [snow, setSnow] = useState(initialParams?.snow ?? 8);
-  const engines = useMemo(() => engineOptions(health), [health]);
-  const defaultEngine = health?.default_engine ?? engines.find((item) => item.available)?.name ?? "";
-  const [engine, setEngine] = useState(initialParams?.engine ?? "");
+  // HGS — единственный движок планирования (SWGI удалён).
+  const [engine] = useState("hgs");
   const [phase, setPhase] = useState<Phase>("idle");
   const [excelPhase, setExcelPhase] = useState<Phase>("idle");
   const [message, setMessage] = useState<string | null>(null);
   const [requestId, setRequestId] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-
-  // Движок по умолчанию приходит из /api/health после загрузки страницы.
-  useEffect(() => {
-    setEngine((value) => value || defaultEngine);
-  }, [defaultEngine]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -128,7 +120,7 @@ export function PlannerPanel({
     setContractorId(initialParams.contractorId);
     setBbox(initialParams.bbox.map(String));
     setSnow(initialParams.snow);
-    if (initialParams.engine) setEngine(initialParams.engine);
+    // engine always HGS: SWGI removed, so we intentionally ignore initialParams.engine.
   }, [initialParams, builtSignature]);
 
   const chooseContractor = (id: string) => {
@@ -389,32 +381,7 @@ export function PlannerPanel({
         </label>
         <div className="field grow">
           <span>Движок</span>
-          <select
-            value={engine}
-            onChange={(event) => {
-              setEngine(event.target.value);
-              setPhase("idle");
-              setRequestId(null);
-            }}
-            disabled={!engines.length}
-            aria-label="Движок планирования"
-            title={engines.length ? undefined : "Список движков придёт из /api/health"}
-          >
-            {engines.length === 0 && (
-              <option value="">{health ? "Нет доступных движков" : "Загрузка движков…"}</option>
-            )}
-            {engines.map((item) => (
-              <option
-                key={item.name}
-                value={item.name}
-                disabled={!item.available}
-              >
-                {item.available
-                  ? item.name
-                  : `${item.name} — недоступен${item.reason ? `: ${item.reason}` : ""}`}
-              </option>
-            ))}
-          </select>
+          <input value="HGS" readOnly aria-label="Движок планирования" />
         </div>
       </div>
 

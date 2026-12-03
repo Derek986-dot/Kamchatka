@@ -9,17 +9,17 @@ sys.path.insert(0, ROOT)
 
 from shiftplan.domain.model import load_problem  # noqa: E402
 from shiftplan.domain.quality import compare_plan_quality, plan_metrics  # noqa: E402
-from shiftplan.plan import build_plan  # noqa: E402
+from tests.support.greedy_planner import build_greedy_plan  # noqa: E402
 
 INPUT = os.path.normpath(os.path.join(ROOT, "data", "examples", "input.json"))
 
 
-def _swgi_plan():
-    return build_plan(load_problem(INPUT), engine="swgi")
+def _plan():
+    return build_greedy_plan(load_problem(INPUT))
 
 
 def test_metrics_match_plan_contents():
-    plan = _swgi_plan()
+    plan = _plan()
     m = plan_metrics(plan)
     assert m["work_steps"] == len(plan["windrows"])
     assert m["work_s"] > 0 and m["deadhead_s"] > 0
@@ -29,7 +29,7 @@ def test_metrics_match_plan_contents():
 
 
 def test_compare_plan_quality_reports_deltas():
-    plan = _swgi_plan()
-    report = compare_plan_quality(plan, plan, base="swgi", other="swgi")
-    assert report["swgi"] == report["swgi"]
+    plan = _plan()
+    report = compare_plan_quality(plan, plan, base="greedy", other="greedy")
+    assert report["greedy"] == report["greedy"]
     assert all(abs(v) < 1e-9 for v in report["delta"].values())

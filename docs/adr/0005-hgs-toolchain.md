@@ -31,7 +31,7 @@ HGS — C++17-решатель в `native/hgs/`. Это основной дви�
 ## Последствия
 
 - `poe hgs-build && poe hgs-check` — обязательный локальный гейт; без
-  бинарника `engine=hgs` честно возвращает 422, а не подменяется SWGI.
+  бинарника `engine=hgs` честно возвращает 422.
 - Обнаружение бинарника: явный путь, `SHIFTPLAN_HGS` / `SNEGOPLAN_HGS_BIN`,
   `PATH`, `native/hgs/build/hgs[.exe]`, `native/hgs/build/Release/hgs.exe`.
 - `BUILD_INFO.json` (git sha, source hash, компилятор, флаги, время сборки)

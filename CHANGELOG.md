@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-03
+
+### Removed
+
+- Движок SWGI: `domain.plows.plan_plows`, `services/demo.py`,
+  `scripts/make_demo_routes.py`, дефолт/выбор движка в health, CLI, API и SPA.
+  HGS — единственный движок планирования; молчаливого отката больше нет.
+- Задача `poe demo-regen`: демо-артефакты `data/examples/demo_*_city.json`
+  остаются статическими закоммиченными фикстурами для `/api/plans/demo`
+  и `/api/analytics/demo`.
+- Документация `docs/algorithms/swgi.md` и тестовый greedy-планировщик
+  в продакшен-коде (перенесён в `tests/support/greedy_planner.py`).
+
 ## [0.2.0] - 2026-12-02
 
 ### Added

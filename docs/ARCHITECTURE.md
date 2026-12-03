@@ -13,9 +13,8 @@ FastAPI; legacy `backend/`, `frontend/` и `legacy_server.py` удалены (W5
    (`docs/API.md`, `docs/openapi.json`), а не через файловые пути.
 4. **Файловые контракты сохранены.** `input.json` / `plan.json` / snapshot /
    GPS CSV остаются валидными и для CLI, и для API.
-5. **Никакого молчаливого fallback HGS.** Если запрошен `engine=hgs`, а
-   бинарника нет — `422` и инструкция. `engine=swgi` — явный выбор (и дефолт
-   API, чтобы продукт работал без C++ toolchain).
+5. **Никакого молчаливого fallback.** HGS — единственный движок планирования.
+   Если бинарника нет — `422` и инструкция по сборке.
 6. **Локальность.** API слушает `127.0.0.1`, без auth; это пилот, не интернет.
 
 ## 2. Структура
@@ -83,7 +82,6 @@ Kamchatka/
 | `domain.model.Problem` | `input.json` (dict) | объект Problem | индексация графа, парк, скорости, проходы |
 | `domain.router.Router` | Problem, ширина/скорость | времена/пути | Dijkstra, светофоры, габариты |
 | `domain.plows.build_tasks` | Problem | `(edge, pass, eff_width)` | декомпозиция по ширине |
-| `domain.plows.plan_plows` | tasks, routers | routes + sim | SWGI (без HGS) |
 | `domain.loading.*` | routes | windrows, loads, таймлайны | валы, погрузчик/самосвалы/полигон |
 | `plan.build_plan` | Problem, engine | `plan.json` (dict) | сводка, метрики, геометрия |
 | `domain.snapshot.*` | Problem, plan | snapshot store | версии, шаги, назначения |
@@ -144,7 +142,7 @@ Shiftplan API (FastAPI)            │
 domain.model.Problem               │
         │                          │
         v                          │
-plan.build_plan ──> engines.hgs_cpp (HGS)  или  domain.plows (SWGI)
+plan.build_plan ──> engines.hgs_cpp (HGS)
         │                          │
         v                          │
 plan.json (dict) <─────────────────┘
@@ -202,13 +200,13 @@ operator dashboard (analytics.web, T4.5) или JSON
 | city graph | `nodes[{id,lon,lat}]`, `edges[{id,u,v,width_m,length_m,...}]` | `data.md` |
 | city scenario | `meta/vehicles/dump/load_points/traffic_lights/required` | `data.md` |
 
-## 6. Выбор движка
+## 6. Движок
 
-- API: `default_engine` из `SNEGOPLAN_DEFAULT_ENGINE` (по умолчанию `swgi`).
-- Запрос `POST /api/plan` может явно указать `"engine":"hgs"`.
+- HGS — единственный движок планирования; `SNEGOPLAN_DEFAULT_ENGINE` и
+  `serve --engine` принимают только `hgs`.
+- `POST /api/plan` принимает `"engine":"hgs"` (единственное допустимое значение).
 - `hgs` без бинарника -> HTTP `422` с командой сборки.
-- CLI `serve --engine {swgi,hgs}` задаёт дефолт API.
-- Snapshot/аналитика фиксируют движок, которым реально считали.
+- Snapshot/аналитика фиксируют `hgs`.
 
 ## 7. Ошибки и статусы API
 
@@ -246,8 +244,8 @@ operator dashboard (analytics.web, T4.5) или JSON
 
 1. **FastAPI + uvicorn** вместо самописного `http.server` — OpenAPI, валидация,
    генерация типов для SPA (см. `docs/adr/0004-fastapi.md`).
-2. **SWGI по умолчанию в API** — продукт должен запускаться без C++ toolchain;
-   HGS остаётся основным движком для качества и включается явно.
+2. **HGS — единственный движок** — отдельный быстрый эвристический движок
+   (SWGI) удалён; качество и детерминизм обеспечивает C++ HGS.
 3. **Файловые контракты не ломаем** — CLI, Excel, snapshot, GPS остаются
    совместимыми; API — дополнительный слой.
 4. **`data/` read-only** — производные артефакты возвращаются по API или

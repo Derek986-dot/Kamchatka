@@ -13,7 +13,7 @@ sys.path.insert(0, ROOT)
 from shiftplan.analytics import workflow  # noqa: E402
 from shiftplan.analytics.protocol import ProtocolStore  # noqa: E402
 from shiftplan.domain.model import load_problem  # noqa: E402
-from shiftplan.plan import build_plan  # noqa: E402
+from tests.support.greedy_planner import build_greedy_plan  # noqa: E402
 
 INPUT = os.path.normpath(os.path.join(ROOT, "data", "examples", "input.json"))
 SHIFTS = ("zone/2026-11-21", "zone/2026-11-22", "zone/2026-11-23")
@@ -140,7 +140,7 @@ def test_candidate_approve_reject_rollback_and_apply(tmp_path):
     data = json.loads(out.read_text(encoding="utf-8"))
     assert data["meta"]["calibration_profile"]["version"] == first["version"]
     problem = load_problem(str(out))
-    plan = build_plan(problem, engine="swgi")
+    plan = build_greedy_plan(problem)
     assert plan["metrics"]["total"]["windrows"] > 0
 
 
@@ -271,6 +271,6 @@ def test_manual_edge_policy_skip_and_apply(tmp_path):
     workflow.apply_profile(store, INPUT, str(out))
     problem = load_problem(str(out))
     assert problem.skips_service(problem.edge_by_id["A1"])
-    plan = build_plan(problem, engine="swgi")
+    plan = build_greedy_plan(problem)
     assert "A1" in plan["meta"]["skipped_edges"]
     assert "A1" not in {e["edge_id"] for e in plan["road_events"]}

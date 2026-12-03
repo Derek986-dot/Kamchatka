@@ -69,7 +69,7 @@ def test_local_origin_is_echoed(client: TestClient) -> None:
 def test_foreign_origin_post_is_rejected(client: TestClient) -> None:
     response = client.post(
         "/api/plan",
-        json={"input_path": "input.json", "engine": "swgi"},
+        json={"input_path": "input.json"},
         headers={"Origin": EVIL, "Content-Type": "application/json"},
     )
     assert response.status_code == 403
@@ -80,7 +80,7 @@ def test_simple_request_content_type_is_rejected(client: TestClient) -> None:
     # Форма/text-plain не требует preflight — это и есть CSRF-путь.
     response = client.post(
         "/api/plan",
-        content=b'{"input_path": "input.json", "engine": "swgi"}',
+        content=b'{"input_path": "input.json"}',
         headers={"Origin": LOCAL, "Content-Type": "text/plain"},
     )
     assert response.status_code == 415
@@ -91,11 +91,15 @@ def test_post_without_origin_still_works(client: TestClient) -> None:
     # curl/CLI/тесты не браузер: Origin нет, Content-Type любой.
     response = client.post(
         "/api/plan",
-        json={"input_path": "input.json", "engine": "swgi"},
+        json={"input_path": "input.json"},
         headers={"Content-Type": "application/json"},
     )
-    assert response.status_code == 200
-    assert response.json()["ok"] is True
+    if hgs_available():
+        assert response.status_code == 200
+        assert response.json()["ok"] is True
+    else:
+        # Без бинарника запрос доходит до явной проверки HGS (422), а не 500.
+        assert response.status_code == 422
 
 
 # ------------------------------------------------------------- --engine
@@ -113,7 +117,7 @@ def test_default_engine_is_used() -> None:
         assert response.status_code == 200
         assert response.json()["engine"] == "hgs"
     else:
-        # Движок по умолчанию дошёл до проверки бинарника: 422, а не тихий SWGI.
+        # Движок по умолчанию дошёл до проверки бинарника: 422, а не тихий откат.
         assert response.status_code == 422
 
 
@@ -135,7 +139,7 @@ def test_hgs_option_outside_repo_is_rejected(client: TestClient) -> None:
     outside = os.path.join(tempfile.gettempdir(), "hgs-not-here.exe")
     response = client.post(
         "/api/plan",
-        json={"input_path": "input.json", "engine": "swgi", "options": {"hgs": outside}},
+        json={"input_path": "input.json", "options": {"hgs": outside}},
         headers={"Content-Type": "application/json"},
     )
     assert response.status_code == 400

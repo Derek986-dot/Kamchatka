@@ -12,7 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 DATA_DIR = REPO_ROOT / "data"
 WEB_DIST_DIR = REPO_ROOT / "web" / "dist"
 
-ENGINES = ("swgi", "hgs")
+ENGINES = ("hgs",)
 
 
 class Settings(BaseSettings):
@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     port: int = 8080
     data_dir: Path = Field(default_factory=lambda: DATA_DIR)
     hgs_bin: str | None = None
-    default_engine: str = "swgi"
+    default_engine: str = "hgs"
     max_body_mb: int = 32
     allowed_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
