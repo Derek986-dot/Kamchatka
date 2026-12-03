@@ -203,7 +203,7 @@ def test_excel_bad_calibration_json(tmp_path):
     ws = wb["meta"]
     for row in ws.iter_rows(min_row=2):
         if row[0].value == "calibration_profile_json":
-            row[1].value = "{bad"
+            row[1].value = "{bad"  # pyright: ignore[reportAttributeAccessIssue]
     wb.save(xlsx)
 
     with pytest.raises(ValueError, match="calibration_profile_json"):
@@ -225,7 +225,7 @@ def test_excel_empty_number_and_text_boolean(tmp_path):
     for row in edges.iter_rows(min_row=2):
         if row[id_col - 1].value == "A1":
             row[length_col - 1].value = None
-            row[required_col - 1].value = "FALSE"
+            row[required_col - 1].value = "FALSE"  # pyright: ignore[reportAttributeAccessIssue]
     wb.save(xlsx)
     with pytest.raises(ValueError, match="length_m"):
         xlsx_io.import_xlsx(str(xlsx), str(out))

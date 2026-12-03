@@ -75,10 +75,12 @@ def test_traffic_light_adds_delay(problem):
     assert detour < direct_with
     # роутер со светофором выбирает обход и не проезжает узел 2
     t_with, path_with = with_tl.travel(1, 5)
+    assert t_with is not None and path_with is not None
     assert abs(t_with - detour) < 1e-6
     assert 2 not in path_with
     # роутер без светофоров выбирает прямой путь через узел 2 и быстрее
     t_without, path_without = without_tl.travel(1, 5)
+    assert t_without is not None and path_without is not None
     assert abs(t_without - direct_without) < 1e-6
     assert 2 in path_without
     assert t_with > t_without

@@ -273,6 +273,8 @@ def build_hgs_instance(problem, routers, tasks):
             raise AssertionError("компактные матрицы классов разошлись по узлам")
         classes[plow["id"]] = {"matrix": matrix}
 
+    if matrix_nodes is None:  # pragma: no cover - защита от пустого списка плугов
+        raise ValueError("нет плугов для построения компактной матрицы")
     node_ids = matrix_nodes
     node_index = {nid: i for i, nid in enumerate(node_ids)}
 

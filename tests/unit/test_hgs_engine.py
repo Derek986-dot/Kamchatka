@@ -702,7 +702,7 @@ def test_run_hgs_timeout_is_clear(monkeypatch):
     import subprocess
 
     def fake_run(args, **kw):
-        raise subprocess.TimeoutExpired(cmd=args, timeout=kw.get("timeout"))
+        raise subprocess.TimeoutExpired(cmd=args, timeout=float(kw.get("timeout", 1.0)))
 
     monkeypatch.setattr("shiftplan.engines.hgs_cpp.subprocess.run", fake_run)
     with pytest.raises(HgsError, match="не уложился"):

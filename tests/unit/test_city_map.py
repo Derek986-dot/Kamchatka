@@ -283,6 +283,7 @@ def test_router_adds_average_signal_delay(adapted):
     signaled_time, _, _ = with_signal.travel_path(1, 2)
     plain = dict(data, traffic_lights=[])
     plain_time, _, _ = Router(Problem(plain), 2.0, 10.0).travel_path(1, 2)
+    assert signaled_time is not None and plain_time is not None
     assert signaled_time - plain_time == pytest.approx(30.0)
 
 

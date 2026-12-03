@@ -83,6 +83,7 @@ def test_review_queue_and_close(tmp_path):
     )
     assert reviewed["review"]["status"] == "confirmed"
     closed = workflow.close_shift(store, SHIFTS[0], author="operator1")
+    assert closed is not None
     assert closed["status"] == "closed"
     assert workflow.review_queue(store, SHIFTS[0])["protocol_status"] == "closed"
     assert len(store.observations(SHIFTS[0])) == 4
@@ -111,24 +112,33 @@ def test_candidate_approve_reject_rollback_and_apply(tmp_path):
         seed_shift(store, shift, ratio)
     first = workflow.build_candidate(store, min_support=1, min_shifts=1, author="analyst")
     approved = store.approve_profile(first["version"], author="lead", comment="holdout ok")
+    assert approved is not None
     assert approved["status"] == "approved"
-    assert store.active_profile()["version"] == first["version"]
+    active = store.active_profile()
+    assert active is not None
+    assert active["version"] == first["version"]
 
     # второй кандидат на новых данных
     seed_shift(store, "zone/2026-11-24", 1.5)
     second = workflow.build_candidate(store, min_support=1, min_shifts=1, author="analyst")
     assert second["version"] != first["version"]
     store.approve_profile(second["version"], author="lead")
-    assert store.active_profile()["version"] == second["version"]
+    active = store.active_profile()
+    assert active is not None
+    assert active["version"] == second["version"]
 
     rolled = store.rollback_profile(author="lead", comment="вернули")
+    assert rolled is not None
     assert rolled["version"] == first["version"]
-    assert store.active_profile()["version"] == first["version"]
+    active = store.active_profile()
+    assert active is not None
+    assert active["version"] == first["version"]
 
     # отклонить кандидата и запретить approve неполного
     seed_shift(store, "zone/2026-11-25", 1.1)
     third = workflow.build_candidate(store, min_support=1, min_shifts=1, author="analyst")
     rejected = store.reject_profile(third["version"], author="lead", comment="мало данных")
+    assert rejected is not None
     assert rejected["status"] == "rejected"
     with pytest.raises(ValueError, match="статусе rejected"):
         store.approve_profile(third["version"], author="lead")
@@ -264,6 +274,7 @@ def test_candidate_includes_edge_policy_from_confirmed_signals(tmp_path):
 def test_manual_edge_policy_skip_and_apply(tmp_path):
     store = make_store(tmp_path)
     profile = workflow.manual_policy(store, {"A1": {"skip_service": True}}, author="operator")
+    assert profile is not None
     assert profile["status"] == "candidate"
     assert profile["edge_policy"]["edges"]["A1"]["skip_service"] is True
     store.approve_profile(profile["version"], author="lead", comment="участок не убираем")

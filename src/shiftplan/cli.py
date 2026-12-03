@@ -253,6 +253,8 @@ def main(argv=None):
 
     staged_plan = None
     staged_snapshot = None
+    store = None
+    appended = False
     try:
         if args.snapshot:
             if os.path.abspath(args.snapshot) == os.path.abspath(args.output):
@@ -293,7 +295,7 @@ def main(argv=None):
         f"unreachable={m['unreachable']} makespan={m['makespan_s']} s"
     )
 
-    if args.snapshot:
+    if args.snapshot and store is not None:
         ver = store["versions"][-1]
         print(
             f"snapshot written: {args.snapshot} "

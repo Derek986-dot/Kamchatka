@@ -1,16 +1,36 @@
 {
-  "include": ["src", "tests", "scripts", "vulture_whitelist.py"],
+  "include": ["src", "tests", "scripts"],
   "exclude": [
     "**/__pycache__",
+    "**/node_modules",
     ".venv",
+    ".venv.stale",
     ".worktrees",
     ".run",
     "_hgs_probe",
     "native",
     "web",
-    "data"
+    "data",
+    "dist",
+    "build",
+    "vulture_whitelist.py"
   ],
-  "extraPaths": ["src"],
+  "extraPaths": ["src", "."],
   "venvPath": ".",
-  "venv": ".venv"
+  "venv": ".venv",
+  "pythonVersion": "3.12",
+  "typeCheckingMode": "standard",
+  "reportMissingTypeStubs": "none",
+  "reportUnusedImport": "none",
+  "reportUnusedVariable": "none",
+  "executionEnvironments": [
+    {
+      "root": "tests",
+      "typeCheckingMode": "basic"
+    },
+    {
+      "root": "scripts",
+      "typeCheckingMode": "basic"
+    }
+  ]
 }
