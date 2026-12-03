@@ -12,7 +12,7 @@
 Команда ``import`` пишет в SQLite сырые байты файла, нормализованные
 точки (порядок по времени фиксации) и отчёт со счётчиками. Повтор того
 же файла для той же смены и конфигурации импорта возвращает существующий
-пакет (идемпотентность). Формат CSV — в `docs/gps-csv.md`.
+пакет (идемпотентность). Формат CSV — в `README.md`.
 
 ``--snapshot`` (опционально) сверяет ключи со снимком выданного плана
 (задание №1): ``shift_id`` должен совпадать с последней версией снимка,
@@ -41,7 +41,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     pi = sub.add_parser("import", help="импорт GPS-файла в SQLite")
-    pi.add_argument("gps_csv", help="UTF-8 CSV с точками (см. docs/gps-csv.md)")
+    pi.add_argument("gps_csv", help="UTF-8 CSV с точками (см. README.md)")
     pi.add_argument("--db", required=True, help="файл SQLite-хранилища")
     pi.add_argument(
         "--shift-id", required=True, help="ключ смены по контракту снимка: <zone>/<дата>"

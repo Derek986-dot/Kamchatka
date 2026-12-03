@@ -47,7 +47,7 @@ def _binary_or_skip():
     try:
         return resolve_hgs_binary()
     except HgsBinaryNotFoundError:
-        pytest.skip("бинарник HGS не собран (см. hgs/core/README.md)")
+        pytest.skip("бинарник HGS не собран (см. README.md)")
 
 
 def _demo_problem():

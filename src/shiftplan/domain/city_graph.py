@@ -3,7 +3,7 @@
 Преобразует road_graph_project (направленный граф города: узлы с lon/lat WGS84,
 дуги u->v с полосами, шириной, уклоном, приоритетом, геометрией) и сценарий
 смены (техника, полигон, точки, светофоры, снег, отбор обслуживаемых рёбер)
-во входной JSON по контракту docs/contract.md §1 (ключи meta/nodes/edges/
+во входной JSON по контракту README.md §1 (ключи meta/nodes/edges/
 traffic_lights/load_points/dump/vehicles). Скрипт автономный: только stdlib,
 ни одного внешнего пакета.
 
@@ -25,7 +25,7 @@ CLI:
     from_node/to_node. Транзитный граф в выходе полный: обязательными
     (required=true) становятся только выбранные дуги.
 
-Сценарий (JSON, секции переиспользуют контракт входа docs/contract.md §1):
+Сценарий (JSON, секции переиспользуют контракт входа README.md §1):
     {
       "meta": {"name", "comment", "clearance_m", "priority_weights",
                "snow_cm"?},
@@ -315,7 +315,7 @@ def build_shiftplan_input(
     signal_match_radius_m=30.0,
     meta_overrides=None,
 ):
-    """(data, diagnostics): городской граф + сценарий -> вход docs/contract.md §1."""
+    """(data, diagnostics): городской граф + сценарий -> вход README.md §1."""
     schema_problems = validate_city_graph(graph)
     if schema_problems:
         raise CityMapError(
@@ -707,7 +707,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Городская карта (road_graph_project, JSON или "
         "window.GRAPH_DATA=.js) + сценарий смены -> входной JSON "
-        "планировщика смены по контракту docs/contract.md §1"
+        "планировщика смены по контракту README.md §1"
     )
     ap.add_argument(
         "graph", help="граф города: JSON или JS с window.GRAPH_DATA={...}; (JS не исполняется)"

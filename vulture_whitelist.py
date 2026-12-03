@@ -7,7 +7,7 @@ The gate runs with ``min_confidence = 90`` (see ``[tool.vulture]``). Only
 definite (100%) findings need an entry here; the noisy 60% bucket (FastAPI
 route handlers, pydantic fields/validators, ``http.server`` overrides) is
 intentionally below the threshold. Deeper 60%-level cleanup is tracked as
-WEB-11 in docs/product/BACKLOG.md.
+WEB-11 in README.md.
 """
 
 from __future__ import annotations

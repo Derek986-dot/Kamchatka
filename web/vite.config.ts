@@ -6,7 +6,11 @@ import react from "@vitejs/plugin-react";
 // занят другим процессом).
 const apiTarget = process.env.VITE_API_TARGET || "http://127.0.0.1:8080";
 
+// Базовый путь для относительных ассетов. Для GitHub Pages — /<repo>/.
+const base = process.env.VITE_BASE || "/";
+
 export default defineConfig({
+  base,
   plugins: [react()],
   optimizeDeps: {
     exclude: ["maplibre-gl"],

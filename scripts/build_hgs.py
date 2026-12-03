@@ -64,7 +64,7 @@ def _find_compiler():
         return gxx, ["-O2", "-std=c++17", "-Wall", "-Wextra"], "gcc"
     raise SystemExit(
         "не найден компилятор C++: установите MSVC или g++ (MSYS2 UCRT64), "
-        "либо соберите вручную (см. docs/algorithms/hgs.md)"
+        "либо соберите вручную (см. README.md)"
     )
 
 

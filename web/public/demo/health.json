@@ -1,0 +1,18 @@
+{
+  "status": "ok",
+  "api_version": "1",
+  "version": "0.1.0",
+  "default_engine": "hgs",
+  "engines": [
+    {
+      "name": "hgs",
+      "available": true,
+      "version": "static-demo",
+      "path": "static-demo"
+    }
+  ],
+  "excel": false,
+  "ui": true,
+  "graph": "ready",
+  "max_body_mb": 32
+}

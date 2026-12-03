@@ -6,6 +6,10 @@ import "@gravity-ui/uikit/styles/styles.css";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 import { App } from "./App";
+import { installStaticDemo } from "./staticDemo";
+
+// На GitHub Pages бэкенда нет: API обслуживается предрасчитанными файлами.
+installStaticDemo();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

@@ -36,13 +36,14 @@ import {
   type Vehicle,
 } from "./demo";
 import { downloadText, openRouteSheet, planFileName, planToCsv, planToGeoJson, protocolToCsv, routeSheetHtml } from "./export";
-import { paramsSignature, type PlannerBuildParams, type ShiftHistoryEntry } from "./params";
+import { draftSignature, paramsSignature, type PlannerBuildParams, type ShiftHistoryEntry } from "./params";
 import { approvePolicy, attachPlanGeometry, policyEdgeCount, reviewsToDeviations } from "./policy";
 import { MapView } from "./components/MapView";
 import { KpiBar } from "./components/KpiBar";
 import { Timeline } from "./components/Timeline";
 import { PlannerPanel } from "./pages/PlannerPanel";
 import { AnalyticsPanel, type PlanRef } from "./pages/AnalyticsPanel";
+import { STATIC_DEMO } from "./staticDemo";
 
 type Tab = "planner" | "analytics";
 
@@ -119,6 +120,8 @@ export function App() {
   /** Район выбранного подрядчика — карта переезжает при смене подрядчика. */
   const [focusBbox, setFocusBbox] = useState<string[] | null>(null);
   const splitDrag = useRef<{ startY: number; startHeight: number } | null>(null);
+  /** Статическое демо: однократное автопостроение записанного плана. */
+  const staticBoot = useRef(false);
 
   const clampTimeline = (height: number) => {
     const max = Math.min(760, Math.max(240, Math.round(window.innerHeight * 0.72)));
@@ -463,6 +466,32 @@ export function App() {
       params.shiftStart,
     )} · район ${result.bbox.map((value) => Number(value).toFixed(3)).join(", ")}`;
   };
+
+  // GitHub Pages: бэкенда нет, поэтому один раз строим записанный демо-план.
+  useEffect(() => {
+    if (!STATIC_DEMO || staticBoot.current || !contractors.length) return;
+    staticBoot.current = true;
+    const contractor = contractors[0];
+    const snow = 8;
+    const params: PlannerBuildParams = {
+      contractorId: contractor.id,
+      bbox: contractor.district,
+      snow,
+      engine: "hgs",
+      shiftStart: DEFAULT_SHIFT_START,
+    };
+    const signature = draftSignature(
+      contractor.id,
+      contractor.district.map(String),
+      snow,
+      "hgs",
+      DEFAULT_SHIFT_START,
+    );
+    void handleBuild(params, signature).catch((error) => {
+      setToast("Демо-план недоступен: " + errorMessage(error));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contractors]);
 
   const handleExcelImport = async (
     file: File,

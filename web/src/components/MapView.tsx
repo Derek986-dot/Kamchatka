@@ -24,7 +24,11 @@ import { fetchGraphBbox, type GpsPoint, type LonLatBbox, type PlanDump, type Pla
 // at the pre-bundled dep and 404s, which silently disables GeoJSON rendering.
 setWorkerUrl(maplibreWorkerUrl);
 
-const CITY_GRAPH = "graph_city_data.js";const CITY_BOUNDS: [LonLat, LonLat] = [
+const CITY_GRAPH = "graph_city_data.js";
+// Подложка: локально — прокси бэкенда, на GitHub Pages — внешние тайлы OSM
+// (задаётся через VITE_TILES_URL при сборке).
+const TILE_URL = import.meta.env.VITE_TILES_URL || "/api/tiles/{z}/{x}/{y}.png";
+const CITY_BOUNDS: [LonLat, LonLat] = [
   [158.4530, 52.8895],
   [158.8332, 53.1771],
 ];
@@ -96,7 +100,7 @@ const BASE_STYLE: StyleSpecification = {
   sources: {
     osm: {
       type: "raster",
-      tiles: ["/api/tiles/{z}/{x}/{y}.png"],
+      tiles: [TILE_URL],
       tileSize: 256,
       maxzoom: 19,
       attribution: "© OpenStreetMap contributors",

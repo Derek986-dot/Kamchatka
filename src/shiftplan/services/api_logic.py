@@ -398,7 +398,7 @@ def _plan_from_payload(payload, default_engine=DEFAULT_ENGINE):
     if engine == "hgs" and not hgs["available"]:
         raise ApiError(
             422,
-            "HGS не собран. Соберите native/hgs (см. docs/algorithms/hgs.md).",
+            "HGS не собран. Соберите native/hgs (см. README.md).",
             {"hgs": hgs},
         )
     edge_policy = payload.get("edge_policy")
@@ -527,7 +527,7 @@ def _build_demo_plan(payload):
     if not hgs["available"]:
         raise ApiError(
             422,
-            "HGS не собран. Соберите native/hgs (см. docs/algorithms/hgs.md).",
+            "HGS не собран. Соберите native/hgs (см. README.md).",
             {"hgs": hgs},
         )
     # W4: радиус-диск вокруг базы (растёт до набора улиц) вместо legacy-версии,

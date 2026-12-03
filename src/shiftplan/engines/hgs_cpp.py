@@ -76,7 +76,7 @@ def resolve_hgs_binary(path=None):
         if not os.path.isfile(path):
             raise HgsBinaryNotFoundError(
                 f"бинарник HGS не найден по явному пути: {path}. Соберите ядро "
-                f"(см. docs/algorithms/hgs.md) или укажите другой путь через --hgs "
+                f"(см. README.md) или укажите другой путь через --hgs "
                 f"PATH / переменную {ENV_VAR} / PATH."
             )
         return os.path.abspath(path)
@@ -104,7 +104,7 @@ def resolve_hgs_binary(path=None):
     raise HgsBinaryNotFoundError(
         "бинарник HGS не найден. Проверены: "
         + "; ".join(checked)
-        + ". Соберите ядро (см. docs/algorithms/hgs.md, например "
+        + ". Соберите ядро (см. README.md, например "
         "`g++ -O2 -std=c++17 -o native/hgs/build/hgs "
         "native/hgs/main.cpp native/hgs/instance.cpp "
         "native/hgs/hgs.cpp` или cmake), либо укажите "
