@@ -616,7 +616,7 @@ async function waitForState(cdp, predicate, timeoutMs, label) {
       cdp,
       (state) =>
         state.staticDemo
-          ? state.rows > 0 && state.message.includes("Снег")
+          ? state.rows > 0 && state.playDisabled === false
           : state.rows === 0 && state.playDisabled === true,
       15000,
       "initial state",
