@@ -19,6 +19,9 @@ jobs:
         python: ["3.10", "3.12"]
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Городской граф хранится в Git LFS; без этого тесты получают указатель.
+          lfs: true
 
       - uses: astral-sh/setup-uv@v5
         with:
